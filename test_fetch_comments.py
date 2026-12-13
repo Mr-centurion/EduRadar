@@ -1,0 +1,158 @@
+"""Offline tests for Module 3: fetch_comments.py."""
+
+import json
+import tempfile
+from pathlib import Path
+from fetch_comments import (
+    ACTOR_ID,
+    ACTOR_SCHEMA_VERIFIED,
+    FIXTURE_EMPTY,
+    FIXTURE_INVALID_POST_SEARCH,
+    FIXTURE_UNSUPPORTED,
+    attribute_comments,
+    classify_comments_fixture,
+    fetch_comments,
+    summarize_coverage,
+)
+
+
+def _load_selected() -> list[dict]:
+    return json.loads(Path("raw:/selected_posts.json").read_text(encoding="utf-8"))
+
+
+def test_live_blocked_when_unverified() -> None:
+    selected = _load_selected()
+    post_urls = [p["post_url"] for p in selected]
+    assert ACTOR_SCHEMA_VERIFIED is False
+    try:
+        fetch_comments(post_urls, live=True)
+        raise AssertionError("Expected RuntimeError when live=True with unverified schema")
+    except RuntimeError as exc:
+        assert "Live execution blocked" in str(exc)
+
+
+def test_mocked_actor_client() -> None:
+    selected = _load_selected()
+    post_urls = [p["post_url"] for p in selected]
+    captured_requests = []
+
+    def fake_actor_client(req: dict) -> list[dict]:
+        captured_requests.append(req)
+        return [{"id": "c1", "postUrl": post_urls[0], "text": "example"}]
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        rows = fetch_comments(
+            post_urls,
+            live=True,
+            cache_dir=tmpdir,
+            actor_client=fake_actor_client,
+        )
+        assert len(rows) == 1
+        assert len(captured_requests) == 1
+        req = captured_requests[0]
+        assert req["actor_id"] == ACTOR_ID
+        assert req["actor_input"]["post_urls"] == post_urls
+        assert req["schema_verified"] is False
+        assert "client_options" not in req
+        assert len(list(Path(tmpdir).glob("comments_*.json"))) == 1
+
+
+def test_duplicate_comment_id_preserves_both_source_links() -> None:
+    selected = _load_selected()[:2]
+    rows = [
+        {"id": "dup-comment-1", "postUrl": selected[0]["post_url"], "text": "first"},
+        {"id": "dup-comment-1", "postUrl": selected[1]["post_url"], "text": "second"},
+    ]
+    attributed, unattributed = attribute_comments(rows, selected)
+    assert len(unattributed) == 0
+    assert len(attributed) == 2
+    assert attributed[0]["source_post_id"] == selected[0]["post_id"]
+    assert attributed[1]["source_post_id"] == selected[1]["post_id"]
+    assert attributed[0]["source_post_url"] == selected[0]["post_url"]
+    assert attributed[1]["source_post_url"] == selected[1]["post_url"]
+
+
+def test_missing_ambiguous_and_empty_attribution() -> None:
+    selected = _load_selected()[:2]
+
+    attr_empty, unattr_empty = attribute_comments([], selected)
+    assert attr_empty == [] and unattr_empty == []
+
+    rows = [
+        {"id": "c-missing", "text": "no source"},
+        {
+            "id": "c-ambig",
+            "postUrl": selected[0]["post_url"],
+            "postId": selected[1]["post_id"],
+            "text": "conflicting source",
+        },
+    ]
+    attributed, unattributed = attribute_comments(rows, selected)
+    assert len(attributed) == 0
+    assert len(unattributed) == 2
+    assert unattributed[0]["attribution_error"] == "missing_source_post"
+    assert unattributed[1]["attribution_error"] == "ambiguous_source_post"
+
+
+def test_fixture_classification_and_invalid_post_search_rejected() -> None:
+    selected = _load_selected()
+    post_urls = [p["post_url"] for p in selected]
+
+    assert classify_comments_fixture([], selected)[0] == FIXTURE_EMPTY
+    assert classify_comments_fixture([{"id": "c1"}], selected)[0] == FIXTURE_UNSUPPORTED
+
+    raw_invalid = json.loads(Path("raw:/raw:comments.json").read_text(encoding="utf-8"))
+    status, reason = classify_comments_fixture(raw_invalid, selected)
+    assert status == FIXTURE_INVALID_POST_SEARCH
+    assert 'type=="post"' in reason
+    assert 'query.search=="5 URLS"' in reason
+
+    try:
+        fetch_comments(post_urls, live=False, cache_dir="raw:", selected_posts=selected)
+        raise AssertionError("Expected ValueError for invalid post-search fixture")
+    except ValueError as exc:
+        msg = str(exc)
+        assert 'type=="post"' in msg
+        assert 'query.search=="5 URLS"' in msg
+
+
+def test_optional_offline_coverage_replay() -> None:
+    selected = _load_selected()
+    post_urls = [p["post_url"] for p in selected]
+
+    try:
+        raw_rows = fetch_comments(post_urls, live=False, cache_dir="raw:", selected_posts=selected)
+    except (FileNotFoundError, ValueError):
+        print("SKIP: offline coverage replay unavailable; valid comments fixture missing")
+        return
+
+    attributed, unattributed = attribute_comments(raw_rows, selected)
+    summary = summarize_coverage(selected, attributed, unattributed)
+    expected = [
+        ("Nik Higgins", 5, 6),
+        ("Jetup", 3, 6),
+        ("Sarabjeet Kaur", 7, 8),
+        ("Elizabeth Mee", 8, 8),
+        ("Abhineet S. Srivastava", 2, 2),
+    ]
+    actual = [(p["author_name"], p["captured"], p["displayed"]) for p in summary["per_post"]]
+    assert actual == expected
+    assert summary["total_captured"] == 25
+    assert summary["total_displayed"] == 30
+    assert summary["shortfall"] == 5
+    assert summary["captured_ratio_pct"] == 83.3
+    print("PASS: test_optional_offline_coverage_replay")
+
+
+if __name__ == "__main__":
+    test_live_blocked_when_unverified()
+    print("PASS: test_live_blocked_when_unverified")
+    test_mocked_actor_client()
+    print("PASS: test_mocked_actor_client")
+    test_duplicate_comment_id_preserves_both_source_links()
+    print("PASS: test_duplicate_comment_id_preserves_both_source_links")
+    test_missing_ambiguous_and_empty_attribution()
+    print("PASS: test_missing_ambiguous_and_empty_attribution")
+    test_fixture_classification_and_invalid_post_search_rejected()
+    print("PASS: test_fixture_classification_and_invalid_post_search_rejected")
+    test_optional_offline_coverage_replay()
