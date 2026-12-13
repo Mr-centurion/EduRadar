@@ -1,6 +1,21 @@
 """Module 4: Deduplicate commenters by cleaned profile URL and link to source posts."""
 
+from urllib.parse import urlparse
 from fetch_comments import attribute_comments
+
+
+def country_hint_from_url(profile_url: str) -> str | None:
+    """Derive country_hint ONLY from the LinkedIn profile URL subdomain.
+
+    This is a weak hint (e.g. 'www' -> None, 'in' -> 'in') and must never be used to score.
+    """
+    host = (urlparse(profile_url).hostname or "").lower()
+    if not host.endswith(".linkedin.com"):
+        return None
+    sub = host[: -len(".linkedin.com")]
+    if not sub or sub == "www":
+        return None
+    return sub
 
 
 def clean_profile_url(url: str | None) -> str:
@@ -51,11 +66,12 @@ def build_commenters(
     if not comment_rows:
         return {"commenters": [], "comments": [], "unresolved": []}
 
-    post_authors_by_id: dict[str, str] = {}
+    post_author_paths_by_id: dict[str, str] = {}
     for post in selected_posts:
         pid = str(post.get("post_id") or post.get("id") or "")
         if pid:
-            post_authors_by_id[pid] = clean_profile_url(post.get("author_profile_url"))
+            author_url = clean_profile_url(post.get("author_profile_url"))
+            post_author_paths_by_id[pid] = urlparse(author_url).path.rstrip("/").lower() if author_url else ""
 
     commenters_by_url: dict[str, dict] = {}
     comments_out: list[dict] = []
@@ -92,7 +108,8 @@ def build_commenters(
         post_url = resolved_row["source_post_url"]
         name = fix_mojibake(actor.get("name") or resolved_row.get("name") or "")
         headline = _clean_headline(actor.get("position") or actor.get("headline") or resolved_row.get("headline"))
-        country_hint = actor.get("country") or resolved_row.get("country_hint")
+        # Weak hint derived solely from profile URL subdomain; never use for scoring.
+        country_hint = country_hint_from_url(profile_url)
         text = resolved_row.get("commentary") or resolved_row.get("text") or ""
         commented_at = (
             resolved_row.get("createdAt")
@@ -102,7 +119,10 @@ def build_commenters(
         )
         raw_comment_id = str(resolved_row.get("id") or "")
         comment_row_id = f"{post_id}:{raw_comment_id}:{idx}" if raw_comment_id else f"{post_id}:row:{idx}"
-        is_post_author = bool(post_authors_by_id.get(post_id) and profile_url == post_authors_by_id[post_id])
+        profile_path = urlparse(profile_url).path.rstrip("/").lower()
+        is_post_author = bool(
+            post_author_paths_by_id.get(post_id) and profile_path == post_author_paths_by_id[post_id]
+        )
 
         comments_out.append({
             "comment_row_id": comment_row_id,

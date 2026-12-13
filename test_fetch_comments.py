@@ -17,7 +17,7 @@ from fetch_comments import (
 
 
 def _load_selected() -> list[dict]:
-    return json.loads(Path("raw:/selected_posts.json").read_text(encoding="utf-8"))
+    return json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
 
 
 def test_live_blocked_when_unverified() -> None:
@@ -101,30 +101,41 @@ def test_fixture_classification_and_invalid_post_search_rejected() -> None:
     assert classify_comments_fixture([], selected)[0] == FIXTURE_EMPTY
     assert classify_comments_fixture([{"id": "c1"}], selected)[0] == FIXTURE_UNSUPPORTED
 
-    raw_invalid = json.loads(Path("raw:/raw:comments.json").read_text(encoding="utf-8"))
+    raw_invalid = json.loads(Path("raw/INVALID_5urls_search.json").read_text(encoding="utf-8"))
     status, reason = classify_comments_fixture(raw_invalid, selected)
     assert status == FIXTURE_INVALID_POST_SEARCH
     assert 'type=="post"' in reason
     assert 'query.search=="5 URLS"' in reason
 
-    try:
-        fetch_comments(post_urls, live=False, cache_dir="raw:", selected_posts=selected)
-        raise AssertionError("Expected ValueError for invalid post-search fixture")
-    except ValueError as exc:
-        msg = str(exc)
-        assert 'type=="post"' in msg
-        assert 'query.search=="5 URLS"' in msg
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # INVALID_* files are ignored by cached-file discovery.
+        (Path(tmpdir) / "INVALID_5urls_search.json").write_text(
+            json.dumps(raw_invalid), encoding="utf-8"
+        )
+        try:
+            fetch_comments(post_urls, live=False, cache_dir=tmpdir, selected_posts=selected)
+            raise AssertionError("Expected FileNotFoundError when only INVALID_* exists")
+        except FileNotFoundError:
+            pass
+
+        # Non-INVALID_ file containing invalid post-search output is rejected.
+        (Path(tmpdir) / "comments_bad.json").write_text(
+            json.dumps(raw_invalid), encoding="utf-8"
+        )
+        try:
+            fetch_comments(post_urls, live=False, cache_dir=tmpdir, selected_posts=selected)
+            raise AssertionError("Expected ValueError for invalid post-search fixture")
+        except ValueError as exc:
+            msg = str(exc)
+            assert 'type=="post"' in msg
+            assert 'query.search=="5 URLS"' in msg
 
 
 def test_optional_offline_coverage_replay() -> None:
     selected = _load_selected()
     post_urls = [p["post_url"] for p in selected]
 
-    try:
-        raw_rows = fetch_comments(post_urls, live=False, cache_dir="raw:", selected_posts=selected)
-    except (FileNotFoundError, ValueError):
-        print("SKIP: offline coverage replay unavailable; valid comments fixture missing")
-        return
+    raw_rows = fetch_comments(post_urls, live=False, cache_dir="raw", selected_posts=selected)
 
     attributed, unattributed = attribute_comments(raw_rows, selected)
     summary = summarize_coverage(selected, attributed, unattributed)
@@ -141,6 +152,7 @@ def test_optional_offline_coverage_replay() -> None:
     assert summary["total_displayed"] == 30
     assert summary["shortfall"] == 5
     assert summary["captured_ratio_pct"] == 83.3
+    assert summary["unattributed_count"] == 0
     print("PASS: test_optional_offline_coverage_replay")
 
 

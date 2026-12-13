@@ -24,8 +24,8 @@ def _make_post(
 
 
 def test_real_raw_posts() -> None:
-    raw_posts = json.loads(Path("raw:/raw:posts.json").read_text(encoding="utf-8"))
-    selected = json.loads(Path("raw:/selected_posts.json").read_text(encoding="utf-8"))
+    raw_posts = json.loads(Path("raw/posts_20261213_run1.json").read_text(encoding="utf-8"))
+    selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
 
     # 1. Without allowlist: exact 8 post IDs and authors in newest-first order.
     cleaned_all = clean_posts(raw_posts)

@@ -130,7 +130,7 @@ def fetch_comments(
         if not cache_path.exists():
             raise FileNotFoundError(f"Cache directory not found: {cache_dir}")
         candidates = sorted(
-            cache_path.glob("*.json"),
+            (p for p in cache_path.glob("*.json") if not p.name.startswith("INVALID_")),
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )

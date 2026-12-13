@@ -31,7 +31,10 @@ def fetch_posts(phrase: str, live: bool = False, cache_dir: str = "raw") -> list
         if not cache_path.exists():
             raise FileNotFoundError(f"Cache directory not found: {cache_dir}")
         candidates = sorted(
-            cache_path.glob("*.json"),
+            (
+                p for p in cache_path.glob("*.json")
+                if not p.name.startswith("INVALID_") and p.name != "selected_posts.json"
+            ),
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )

@@ -1,7 +1,10 @@
-"""Offline synthetic tests for Module 4: build_commenters.py (no real raw comments export)."""
+"""Offline tests for Module 4: build_commenters.py."""
 
+import json
 import tempfile
-from build_commenters import build_commenters
+from collections import Counter
+from pathlib import Path
+from build_commenters import build_commenters, fix_mojibake
 from fetch_comments import attribute_comments, fetch_comments
 
 
@@ -219,6 +222,51 @@ def test_module3_to_module4_integration() -> None:
     assert len(res_b["comments"]) + len(res_b["unresolved"]) == len(fetched)
 
 
+def test_real_comments_integration_and_country_hints() -> None:
+    selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
+    post_urls = [p["post_url"] for p in selected]
+    raw_rows = fetch_comments(post_urls, live=False, cache_dir="raw", selected_posts=selected)
+    attributed, unattributed = attribute_comments(raw_rows, selected)
+    assert len(unattributed) == 0
+
+    res = build_commenters(attributed, selected)
+    assert len(res["comments"]) == 25
+    assert len(res["commenters"]) == 25
+    assert len(res["unresolved"]) == 0
+    assert all(c["headline"] is None for c in res["commenters"])
+
+    post_author_count = sum(1 for c in res["commenters"] if c["is_post_author"])
+    assert post_author_count == 1
+    repaired_name_count = sum(
+        1
+        for r in raw_rows
+        if fix_mojibake((r.get("actor") or {}).get("name") or "") != ((r.get("actor") or {}).get("name") or "")
+    )
+    country_counts = Counter(c["country_hint"] for c in res["commenters"])
+    expected_countries = {
+        "in": 11,
+        "ng": 2,
+        None: 2,
+        "br": 1,
+        "ch": 1,
+        "de": 1,
+        "es": 1,
+        "eg": 1,
+        "sa": 1,
+        "ca": 1,
+        "iq": 1,
+        "kg": 1,
+        "za": 1,
+    }
+    assert dict(country_counts) == expected_countries
+    print(
+        f"REAL_DATA_COUNTS: comments={len(res['comments'])}, "
+        f"commenters={len(res['commenters'])}, unresolved={len(res['unresolved'])}, "
+        f"is_post_author={post_author_count}, mojibake_repaired={repaired_name_count}, "
+        f"country_hints={dict(country_counts)}"
+    )
+
+
 if __name__ == "__main__":
     test_same_profile_different_query_strings_across_two_posts()
     print("PASS: test_same_profile_different_query_strings_across_two_posts")
@@ -232,3 +280,5 @@ if __name__ == "__main__":
     print("PASS: test_empty_input")
     test_module3_to_module4_integration()
     print("PASS: test_module3_to_module4_integration")
+    test_real_comments_integration_and_country_hints()
+    print("PASS: test_real_comments_integration_and_country_hints")
