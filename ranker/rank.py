@@ -1,17 +1,24 @@
-"""Module 5 (plumbing): Rank anonymized commenters with strict validation and caching."""
+"""Module 5 (plumbing): Rank anonymized commenters with strict validation, pacing, and caching."""
 
 import hashlib
 import json
+import os
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from ranker.prompt import build_prompt
+from ranker.prompt import VALID_CATEGORIES, build_prompt
 
 VALID_CONFIDENCE = {"low", "medium", "high"}
+DEFAULT_CALL_DELAY_SECONDS = 8.0
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    return getattr(exc, "code", None) == 429 or "code=429" in str(exc)
 
 
 def _cache_key(anon_payload: dict, rubric_text: str, model_name: str) -> str:
-    """Hash anonymized input (without sequential id) + rubric text + model name."""
+    """Hash anonymized input + rubric text + category enum + model name."""
     canonical = {
         "input": {
             "headline": anon_payload.get("headline"),
@@ -20,6 +27,7 @@ def _cache_key(anon_payload: dict, rubric_text: str, model_name: str) -> str:
             "post_snippets": anon_payload.get("post_snippets") or [],
         },
         "rubric": rubric_text,
+        "categories": list(VALID_CATEGORIES),
         "model": model_name,
     }
     raw = json.dumps(canonical, sort_keys=True, ensure_ascii=False)
@@ -58,8 +66,8 @@ def _validate_response(raw_text: str) -> tuple[dict | None, str | None]:
         if isinstance(score, bool) or not isinstance(score, (int, float)) or not (0 <= score <= 10):
             return None, "schema_error: score must be 0-10 or null"
 
-    if not isinstance(parsed["category"], str):
-        return None, "schema_error: category must be a string"
+    if parsed["category"] not in VALID_CATEGORIES:
+        return None, f"schema_error: invalid category {parsed['category']!r}"
     if not isinstance(parsed["reason"], str):
         return None, "schema_error: reason must be a string"
     if parsed["confidence"] not in VALID_CONFIDENCE:
@@ -120,21 +128,26 @@ def rank_commenters(
     comments: list[dict] | None = None,
     posts: list[dict] | None = None,
     live: bool = False,
+    delay_seconds: float | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> list[dict]:
-    """Rank commenters using an injected client, runtime rubric, and hash cache."""
+    """Rank commenters using an injected client, runtime rubric, pacing, and hash cache."""
     if not live and (client is None or getattr(client, "is_live", False)):
         raise RuntimeError("Live ranking is blocked unless live=True is passed explicitly.")
     if client is None:
         raise RuntimeError("No LLM client provided.")
 
+    if delay_seconds is None:
+        delay_seconds = float(os.environ.get("LLM_CALL_DELAY_SECONDS", str(DEFAULT_CALL_DELAY_SECONDS)))
+
     rubric_text = Path(rubric_path).read_text(encoding="utf-8")
     model_name = getattr(client, "model_name", "unknown")
     cache_file = Path(cache_path)
     cache = _load_cache(cache_file)
-    cache_dirty = False
 
     results: list[dict] = []
     anon_counter = 0
+    api_calls_made = 0
 
     for commenter in commenters:
         profile_url = commenter.get("profile_url", "")
@@ -171,14 +184,43 @@ def rank_commenters(
             results.append(entry)
             continue
 
-        prompt = build_prompt(anon_payload, rubric_text)
+        # Pace only between actual API calls; never sleep on cache hits.
+        if api_calls_made > 0 and delay_seconds > 0:
+            sleep_fn(delay_seconds)
+
         parsed = None
         err = None
+        client_failed = False
+        rate_limited = False
+        prompt = build_prompt(anon_payload, rubric_text)
         for _attempt in range(2):
-            raw_reply = client.complete(prompt)
+            try:
+                api_calls_made += 1
+                raw_reply = client.complete(prompt)
+            except Exception as exc:
+                err = str(exc)
+                client_failed = True
+                rate_limited = _is_rate_limit_error(exc)
+                break
             parsed, err = _validate_response(raw_reply)
             if parsed is not None:
                 break
+
+        if rate_limited:
+            results.append({
+                "profile_url": profile_url,
+                "excluded": False,
+                "score": None,
+                "category": None,
+                "indicators": [],
+                "evidence": [],
+                "reason": "",
+                "confidence": "low",
+                "evidence_unverified": False,
+                "error": err,
+                "rate_limited": True,
+            })
+            break
 
         if parsed is None:
             entry = {
@@ -204,15 +246,14 @@ def rank_commenters(
                 "error": None,
             }
 
-        cache[key] = entry
-        cache_dirty = True
+        # Persist each successful result immediately so failed runs resume without repeating calls.
+        if not client_failed:
+            cache[key] = entry
+            _save_cache(cache_file, cache)
 
         out_row = dict(entry)
         out_row["profile_url"] = profile_url
         out_row["excluded"] = False
         results.append(out_row)
-
-    if cache_dirty:
-        _save_cache(cache_file, cache)
 
     return results

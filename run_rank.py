@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,7 @@ def run_ranking(
     cache_path: str = "raw/rank_cache.json",
     output_path: str = "raw/ranked.json",
     client: Any = None,
+    delay_seconds: float | None = None,
 ) -> dict:
     """Validate guards, rank commenters, write raw/ranked.json, and print counts only."""
     if not live:
@@ -62,7 +64,15 @@ def run_ranking(
         comments=built["comments"],
         posts=selected,
         live=True,
+        delay_seconds=delay_seconds,
     )
+
+    rate_limited = any(r.get("rate_limited") for r in ranked_rows)
+    if rate_limited:
+        done_count = sum(1 for r in ranked_rows if not r.get("rate_limited"))
+        remaining_count = len(commenters) - done_count
+        print(json.dumps({"rate_limited": True, "done": done_count, "remaining": remaining_count}))
+        sys.exit(2)
 
     out_file = Path(output_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
@@ -72,8 +82,6 @@ def run_ranking(
     error_count = sum(1 for r in ranked_rows if r.get("error"))
     unverified_count = sum(1 for r in ranked_rows if r.get("evidence_unverified"))
     ranked_count = len(ranked_rows) - excluded_count
-    # Each non-excluded commenter without a cache hit makes >= 1 API call; cache hits = ranked - uncached.
-    # When retries happen, api_calls >= uncached; approximate cache_hits if 0 calls were made.
     api_calls = active_client.calls
     cache_hits = max(0, ranked_count - api_calls) if api_calls <= ranked_count else 0
 

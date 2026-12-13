@@ -21,7 +21,7 @@ class MockLLMClient:
         self.calls += 1
         return json.dumps({
             "score": 3,
-            "category": "Commenter",
+            "category": "other",
             "indicators": [],
             "evidence": [],
             "reason": "Sparse evidence.",
@@ -100,6 +100,7 @@ def test_output_rows_excluded_author_and_cache_rerun() -> None:
             cache_path=str(cache_file),
             output_path=str(out_file),
             client=client1,
+            delay_seconds=0,
         )
         rows = json.loads(out_file.read_text(encoding="utf-8"))
         assert len(rows) == 25
@@ -123,6 +124,7 @@ def test_output_rows_excluded_author_and_cache_rerun() -> None:
             cache_path=str(cache_file),
             output_path=str(out_file),
             client=client2,
+            delay_seconds=0,
         )
         assert client2.calls == 0
         assert summary2["api_calls"] == 0
@@ -151,6 +153,84 @@ def test_llm_client_never_leaks_api_key_in_error_or_stdout() -> None:
     assert secret_key not in buf.getvalue()
 
 
+def test_429_stops_cleanly_with_exit_code_2_and_resumes() -> None:
+    class RateLimitOnThirdClient:
+        is_live = True
+        model_name = "mock-gemini"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete(self, prompt: str) -> str:
+            self.calls += 1
+            if self.calls == 3:
+                raise RuntimeError("LLM API call failed (ClientError, code=429, status=RESOURCE_EXHAUSTED)")
+            return json.dumps({
+                "score": 3,
+                "category": "other",
+                "indicators": [],
+                "evidence": [],
+                "reason": "Sparse.",
+                "confidence": "low",
+            })
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        selected = [{"post_id": "p1", "post_url": "https://www.linkedin.com/posts/p1", "snippet": "S", "author_profile_url": "https://www.linkedin.com/in/author"}]
+        raw_comments = [
+            {
+                "id": f"c{i}",
+                "postId": "p1",
+                "commentary": f"Comment {i}",
+                "actor": {"name": f"User {i}", "linkedinUrl": f"https://www.linkedin.com/in/u{i}"},
+            }
+            for i in range(4)
+        ]
+        sel_file = tmp / "selected.json"
+        com_file = tmp / "comments.json"
+        rub_file = tmp / "rubric.md"
+        cache_file = tmp / "cache.json"
+        out_file = tmp / "ranked.json"
+        sel_file.write_text(json.dumps(selected), encoding="utf-8")
+        com_file.write_text(json.dumps(raw_comments), encoding="utf-8")
+        rub_file.write_text("# AUTHOR: Test\nRubric body\n", encoding="utf-8")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            try:
+                run_ranking(
+                    live=True,
+                    comments_path=str(com_file),
+                    selected_path=str(sel_file),
+                    rubric_path=str(rub_file),
+                    cache_path=str(cache_file),
+                    output_path=str(out_file),
+                    client=RateLimitOnThirdClient(),
+                    delay_seconds=0,
+                )
+                raise AssertionError("Expected SystemExit(2)")
+            except SystemExit as exc:
+                assert exc.code == 2
+
+        msg = json.loads(buf.getvalue().strip())
+        assert msg == {"rate_limited": True, "done": 2, "remaining": 2}
+
+        # Rerun resumes from cache for the first 2 rows and completes the remaining 2.
+        c2 = MockLLMClient()
+        summary = run_ranking(
+            live=True,
+            comments_path=str(com_file),
+            selected_path=str(sel_file),
+            rubric_path=str(rub_file),
+            cache_path=str(cache_file),
+            output_path=str(out_file),
+            client=c2,
+            delay_seconds=0,
+        )
+        assert c2.calls == 2
+        assert summary["ranked"] == 4
+
+
 if __name__ == "__main__":
     test_refuses_without_live()
     print("PASS: test_refuses_without_live")
@@ -162,3 +242,5 @@ if __name__ == "__main__":
     print("PASS: test_output_rows_excluded_author_and_cache_rerun")
     test_llm_client_never_leaks_api_key_in_error_or_stdout()
     print("PASS: test_llm_client_never_leaks_api_key_in_error_or_stdout")
+    test_429_stops_cleanly_with_exit_code_2_and_resumes()
+    print("PASS: test_429_stops_cleanly_with_exit_code_2_and_resumes")
