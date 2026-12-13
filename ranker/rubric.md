@@ -1,9 +1,38 @@
-EduRadar Ranking Rubric
+# AUTHOR: Anand
 
-Working assumption: EDXSO wants people with evidence of K–12 purchasing influence, school leadership, or relevant education-sector expertise, rather than anyone engaging with a K–12 sales post; confirm this target against the assignment before implementing the ranker.
+# EduRadar Ranking Rubric
 
-A comment such as “interested, DM sent” on a hiring post provides weak evidence of this fit: it suggests interest in the opportunity, but does not establish school influence, purchasing authority, or relevant expertise.
+## Target
+EDXSO wants people close to school buying decisions: school and education consultants
+or advisors, current or former principals, directors, owners and trustees, education
+entrepreneurs and school-network professionals, people who work with multiple schools,
+and people with direct relationships with school decision-makers. Engaging with a K-12
+sales post is NOT itself evidence of fit.
 
-Rank candidates higher when available profile information or substantive comments explicitly demonstrate those qualities, and support every explanation with the actual evidence rather than inferring a role from the post they commented on.
+## Evidence rules
+- Score only from evidence in the input (headline, comment text, post snippet). Never
+  invent a role, employer, location, seniority or authority. A name or country alone
+  is never evidence.
+- country_hint is a weak hint. It must never raise or lower a score.
+- Every explanation must cite verbatim quotes from the input in "evidence".
 
-Treat missing or placeholder headlines as unknown information, not evidence of poor fit: distinguish insufficient evidence from explicit mismatch, keep confidence low when evidence is sparse, and never invent job titles, location, authority, or expertise.
+## Scoring (0-10, or null)
+- 8-10: explicit evidence of school leadership, ownership, trusteeship, or working
+  directly with several schools' decision-makers.
+- 6-7: clear education-sector expertise or advisory work, or direct contact with school
+  decision-makers shown in the text.
+- High for recruiters or hiring partners who say they can supply people for K-12
+  school-partnership roles, because they sit close to school decision-makers.
+- 3-5: relevant sector involvement without evidence of influence.
+- 1-2: explicitly says they are looking for a job.
+- null: no professional signal in the input, for example "interested, DM sent".
+  Do not score from such a comment alone. Reason: "insufficient evidence".
+
+## Missing headline
+Score from the comment text only. Confidence is "low" unless the text states a role
+or organisation explicitly.
+
+## Confidence
+- high: a stated role or organisation plus supporting text
+- medium: a stated role or a substantive comment, not both
+- low: everything else
