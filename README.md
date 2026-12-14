@@ -67,6 +67,12 @@ If the LLM API returns HTTP `429`, the runner exits with code `2` after persisti
 - `out/eduradar_results.json`:
   `{"posts": [{"post_url", "author", "date", "displayed_comment_count", "captured_count", "coverage_pct"}], "rows": [...]}`.
 
+## Viewer
+Generate a self-contained, offline HTML viewer from any export JSON (output goes in `out/`, which is gitignored; **contains personal data when generated from real results — do not share**):
+```bash
+python3 make_viewer.py --input out/eduradar_results.json --out out/eduradar_viewer.html
+```
+
 ## Tests
 All unit and synthetic integration tests run offline without network calls (real-data checks skip cleanly with `SKIP: raw/ not present` on a fresh clone):
 ```bash
