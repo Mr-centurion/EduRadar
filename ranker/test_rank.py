@@ -212,7 +212,7 @@ def test_llm_client_retries_transient_and_not_4xx() -> None:
             self.code = code
             self.status = status
 
-    # Transient 503 -> retries 3 times with [2, 4, 8], then raises with code & status.
+    # Transient 503 -> retries 2 times with [2, 4], then raises with code & status.
     sleeps: list[float] = []
 
     class Always503Models:
@@ -235,11 +235,15 @@ def test_llm_client_retries_transient_and_not_4xx() -> None:
         assert "UNAVAILABLE" in msg
         assert "KEY_SECRET" not in msg
         assert "secret body" not in msg
-    assert sdk_503.models.calls == 4
-    assert sleeps == [2, 4, 8]
+    assert sdk_503.models.calls == 3
+    assert sleeps == [2, 4]
 
-    # Non-transient 400 and 401 -> 0 retries.
-    for bad_code, bad_status in ((400, "INVALID_ARGUMENT"), (401, "UNAUTHENTICATED")):
+    # Non-transient 400, 401, and 429 -> 0 retries (1 call).
+    for bad_code, bad_status in (
+        (400, "INVALID_ARGUMENT"),
+        (401, "UNAUTHENTICATED"),
+        (429, "RESOURCE_EXHAUSTED"),
+    ):
         sleeps_4xx: list[float] = []
 
         class Always4xxModels:

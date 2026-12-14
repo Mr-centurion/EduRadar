@@ -8,8 +8,8 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-TRANSIENT_HTTP_CODES = {429, 500, 503}
-RETRY_DELAYS_SECONDS = (2, 4, 8)
+TRANSIENT_HTTP_CODES = {500, 503}
+RETRY_DELAYS_SECONDS = (2, 4)
 
 
 class LLMClient:

@@ -231,6 +231,53 @@ def test_429_stops_cleanly_with_exit_code_2_and_resumes() -> None:
         assert summary["ranked"] == 4
 
 
+def test_llm_client_429_propagates_to_exit_code_2() -> None:
+    class Fake429Error(Exception):
+        code = 429
+        status = "RESOURCE_EXHAUSTED"
+
+    class Models429:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def generate_content(self, **_kwargs):
+            self.calls += 1
+            raise Fake429Error("rate limited")
+
+    sdk = type("SDK", (), {"models": Models429()})()
+    client = LLMClient(api_key="KEY", model_name="mock-gemini", sdk_client=sdk)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        selected = [{"post_id": "p1", "post_url": "https://www.linkedin.com/posts/p1", "snippet": "S", "author_profile_url": "https://www.linkedin.com/in/author"}]
+        raw_comments = [{"id": "c0", "postId": "p1", "commentary": "Hi", "actor": {"name": "U0", "linkedinUrl": "https://www.linkedin.com/in/u0"}}]
+        sel_file = tmp / "selected.json"
+        com_file = tmp / "comments.json"
+        rub_file = tmp / "rubric.md"
+        sel_file.write_text(json.dumps(selected), encoding="utf-8")
+        com_file.write_text(json.dumps(raw_comments), encoding="utf-8")
+        rub_file.write_text("# AUTHOR: Test\nRubric\n", encoding="utf-8")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            try:
+                run_ranking(
+                    live=True,
+                    comments_path=str(com_file),
+                    selected_path=str(sel_file),
+                    rubric_path=str(rub_file),
+                    cache_path=str(tmp / "cache.json"),
+                    output_path=str(tmp / "ranked.json"),
+                    client=client,
+                    delay_seconds=0,
+                )
+                raise AssertionError("Expected SystemExit(2)")
+            except SystemExit as exc:
+                assert exc.code == 2
+        assert sdk.models.calls == 1
+        assert json.loads(buf.getvalue().strip()) == {"rate_limited": True, "done": 0, "remaining": 1}
+
+
 if __name__ == "__main__":
     test_refuses_without_live()
     print("PASS: test_refuses_without_live")
@@ -244,3 +291,5 @@ if __name__ == "__main__":
     print("PASS: test_llm_client_never_leaks_api_key_in_error_or_stdout")
     test_429_stops_cleanly_with_exit_code_2_and_resumes()
     print("PASS: test_429_stops_cleanly_with_exit_code_2_and_resumes")
+    test_llm_client_429_propagates_to_exit_code_2()
+    print("PASS: test_llm_client_429_propagates_to_exit_code_2")
