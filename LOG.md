@@ -40,6 +40,12 @@ Selected (see selected_posts.json): Nik Higgins 12-10 (6), Jetup 12-07 (6), Sara
 - Pending before submission: (a) manually count comments on the Jetup post; (b) confirm whether Scrape Replies was on; (c) spot-check 3 profiles + 3 comments exist on LinkedIn.
 - Conclusion (provisional): use this actor, show "captured X of Y" in the app and document the gap as a limitation. Headlines need a fuller profile mode or an enrichment step for top-ranked commenters.
 
+## Experiment 1b
+Experiment 1b: same actor, scrapeReplies on, profileScraperMode main, maxItems 0.
+Result: 28 of 30 captured (93%); Nik 6/6, Jetup 4/6, Sarabjeet 8/8, Elizabeth 8/8, Abhineet 2/2.
+Settings changed together, so the effect of each is not isolated. Output layout differs from run 1.
+Actor page shows 1 total user and no ratings: unproven provider, verify manually.
+
 ## Open design question (answer in your own words before building the ranker)
 A commenter on a K12 sales hiring post writes "interested, DM sent." Rank high or low for EDXSO, and why?
 Answer: ______
