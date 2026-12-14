@@ -1,0 +1,96 @@
+# EduRadar: Technical Note
+
+## 1. Architecture
+EduRadar is a 6-stage offline-first pipeline (`cli.py`):
+`fetch` (`fetch_posts.py`) → `clean` (`clean.py`) → `comments` (`fetch_comments.py`) → `commenters` (`build_commenters.py`) → `rank` (`ranker/`) → `export` (`export.py`).
+
+- **Cache-first & guarded live execution**: Without `--live`, no stage may touch the network (`--comments-file` is explicit; implicit newest-file discovery is disabled in the CLI). Live Apify stages (`fetch`, `comments`) are blocked while `ACTOR_SCHEMA_VERIFIED = False`. Live ranking (`--stage rank --live` / `run_rank.py --live`) requires `# AUTHOR: ` on line 1 of `ranker/rubric.md` and `<= 30` commenters.
+- **Identity & traceability**: Posts are keyed by `post_id`; commenters are deduplicated by cleaned LinkedIn profile URL (query string stripped, lowercased, no trailing slash), never by display name, `actor.id`, or repeating `comment.id`. Export (`out/eduradar_results.csv` and `out/eduradar_results.json`) emits one row per `(post, commenter)` pair with per-post capture coverage (`captured_count` / `displayed_comment_count`).
+
+## 2. Data Retrieval & Run-to-Run Variation
+Two third-party Apify actors were used:
+1. **Post search**: `harvestapi/linkedin-post-search` (`phrase="K12 B2B Sales"`, `postedLimit="month"`, `sortBy="date"`, `maxPosts=20`). Because `sortBy` was ignored upstream, `clean.py` re-sorts by `postedAt.timestamp` descending, deduplicates identical normalized text keeping the copy with the most comments, filters `comments >= 2`, and keeps one post per author. Five posts were manually selected into `selected_posts.json` (total `30` displayed comments).
+2. **Comments**: `jobscrawler/linkedin-post-comments` on the 5 selected post URLs (`maxItems=0`, `$0.50` cap). Note: the actor page shows **1 total user and no ratings** (unproven provider).
+   - **Run 1 (`raw_comments_1.json`)**: `scrapeReplies` off, short profile mode (`actor.position` returned `"Professional on LinkedIn"` on all rows). Captured `25/30` (`83.3%`): `5/6`, `3/6`, `7/8`, `8/8`, `2/2` (`25` unique commenters).
+   - **Run 2 (`raw_comments_2.json`)**: `scrapeReplies` on, `profileScraperMode` `main`, `maxItems=0`. Captured `28` top-level comments + `2` nested replies = `30/30` displayed (`6/6`, `4/6`, `8/8`, `8/8`, `2/2` top-level; `29` unique commenters, `29/29` real headlines). Because multiple settings changed together, the effect of each is not isolated; notably, run 1 missed 3 top-level comments (`1` on post 1, `1` on post 2, `1` on post 3) that run 2 returned.
+
+## 3. AI/ML Method
+- **Model & client**: Gemini via `google-genai` (`LLMClient` in `ranker/clients.py`, `temperature=0`, `response_mime_type="application/json"`). Transient HTTP `500`/`503` errors retry up to 2 times (`2s`, `4s`); `400`/`401`/`429` do not retry. On `429`, `ranker/rank.py` stops cleanly and `cli.py` / `run_rank.py` exit with code `2` so reruns resume from cache.
+- **Anonymization & validation**: `ranker/prompt.py` strips `name` and `profile_url`, sending only a sequential `id` (`c001...`), `headline`, `country_hint`, `comment_texts`, and `post_snippets`. Output must be valid JSON with `score` (`0-10` or `null`), `confidence` (`low|medium|high`), and `category` matching the 10-value enum (`VALID_CATEGORIES`). Invalid JSON/schema retries once before recording an error.
+- **Evidence & caching**: Every `evidence` quote must be a verbatim substring of the model input (otherwise dropped and flagged `evidence_unverified=True`). Insufficient-evidence comments (e.g. `"interested, DM sent"` with no headline) receive `score=null`. `rank_cache.json` keys on SHA-256 of `(anonymized input + rubric.md text + prompt template hash + category enum + model_name)` and writes each successful row immediately. Inter-call pacing defaults to `8s` (`LLM_CALL_DELAY_SECONDS`), skipped on cache hits.
+
+## 4. Ranking Logic
+The full scoring rubric (`ranker/rubric.md`) is reproduced verbatim in Appendix A.
+
+## 5. Evaluation (`n = 15`)
+Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_label_sheet.py`, blind CSV without names or URLs) and compared against `raw/ranked.json` using `agreement.py`. Because `n = 15`, all agreement metrics are rough. Top-5 overlap ties at 5th place are broken deterministically by `label_id` (arbitrary).
+
+- Labelling timing: `[FILL: I labelled BEFORE / AFTER opening ranked.json]`
+- Counts: `[FILL: total, human_scored, human_blank, model_null, both_scored]`
+- Four-way null-handling table: `[FILL: both_scored, human_scored_model_null, human_null_model_scored, both_null, null-handling agreement %]`
+- Null disagreement `label_id`s: `[FILL: human_scored_model_null_ids, human_null_model_scored_ids]`
+- Category exact-match rate: `[FILL: matches / total (%)]`
+- Score agreement (`both_scored` only): `[FILL: MAD, within_2 %, Spearman (n)]`
+- Top-5 overlap: `[FILL: overlap / 5]`
+- False highs (`model >= 6`, `human <= 3`): `[FILL: count and label_ids]`
+- False lows (`model <= 3`, `human >= 6`): `[FILL: count and label_ids]`
+- Confidence check (`low` / `medium` / `high` MAD and counts): `[FILL: low/medium/high counts and MADs]`
+
+## 6. Limitations
+- **Scraper provenance**: Relies on third-party Apify actors; the comments actor has 1 total user and no ratings.
+- **Run-to-run variation**: Comment capture varied (`25/30` vs `28+2/30`) with multiple settings changed simultaneously.
+- **Hiring-post bias**: Phrase search (`"K12 B2B Sales"`) surfaces hiring posts, skewing commenters toward job seekers and recruiters.
+- **Short text / low evidence**: Brief comments (`"interested, DM sent"`) provide insufficient signal for scoring without profile headlines.
+- **LLM privacy & terms**: The LLM sees commenter text with names/URLs removed; free-tier Gemini terms may allow product-improvement use `[FILL: confirmed / not confirmed]`.
+- **Weak `country_hint`**: Derived solely from LinkedIn profile URL subdomain (`www` → `None`); never used for scoring.
+- **Upstream name encoding**: Upstream scraper returned encoding artifacts (e.g. `ă` for `ã`); `fix_mojibake` repairs Latin-1/UTF-8 mismatches only.
+- **Manual post selection**: The 5 target posts were selected manually (`selected_posts.json`).
+- **No cross-post commenters in real data**: Cross-post deduplication is verified on synthetic tests only (`0` cross-post commenters in real runs).
+- **Small evaluation sample**: Agreement is measured on `n = 15` hand-labelled commenters.
+
+## Author's defence
+[FILL: my two sentences]
+
+---
+
+## Appendix A: Verbatim Rubric (`ranker/rubric.md`)
+```markdown
+# AUTHOR: Anand
+
+# EduRadar Ranking Rubric
+
+## Target
+EDXSO wants people close to school buying decisions: school and education consultants
+or advisors, current or former principals, directors, owners and trustees, education
+entrepreneurs and school-network professionals, people who work with multiple schools,
+and people with direct relationships with school decision-makers. Engaging with a K-12
+sales post is NOT itself evidence of fit.
+
+## Evidence rules
+- Score only from evidence in the input (headline, comment text, post snippet). Never
+  invent a role, employer, location, seniority or authority. A name or country alone
+  is never evidence.
+- country_hint is a weak hint. It must never raise or lower a score.
+- Every explanation must cite verbatim quotes from the input in "evidence".
+
+## Scoring (0-10, or null)
+- 8-10: explicit evidence of school leadership, ownership, trusteeship, or working
+  directly with several schools' decision-makers.
+- 6-7: clear education-sector expertise or advisory work, or direct contact with school
+  decision-makers shown in the text.
+- High for recruiters or hiring partners who say they can supply people for K-12
+  school-partnership roles, because they sit close to school decision-makers.
+- 3-5: relevant sector involvement without evidence of influence.
+- 1-2: explicitly says they are looking for a job.
+- null: no professional signal in the input, for example "interested, DM sent".
+  Do not score from such a comment alone. Reason: "insufficient evidence".
+
+## Missing headline
+Score from the comment text only. Confidence is "low" unless the text states a role
+or organisation explicitly.
+
+## Confidence
+- high: a stated role or organisation plus supporting text
+- medium: a stated role or a substantive comment, not both
+- low: everything else
+```
