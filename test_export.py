@@ -106,7 +106,7 @@ def test_synthetic_two_posts_post_author_and_formula_neutralisation() -> None:
 
 def test_real_comments_export_coverage_and_shape() -> None:
     selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
-    raw_rows = fetch_comments([p["post_url"] for p in selected], live=False, cache_dir="raw", selected_posts=selected)
+    raw_rows = json.loads(Path("raw/raw_comments_1.json").read_text(encoding="utf-8"))
     attributed, _ = attribute_comments(raw_rows, selected)
     built = build_commenters(attributed, selected)
 

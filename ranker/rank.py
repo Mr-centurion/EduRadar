@@ -17,8 +17,23 @@ def _is_rate_limit_error(exc: Exception) -> bool:
     return getattr(exc, "code", None) == 429 or "code=429" in str(exc)
 
 
+def _prompt_template_hash() -> str:
+    """Hash the full prompt template output so any prompt change invalidates the cache."""
+    probe = build_prompt(
+        {
+            "id": "__TEMPLATE_PROBE__",
+            "headline": None,
+            "country_hint": None,
+            "comment_texts": [],
+            "post_snippets": [],
+        },
+        "__RUBRIC_PROBE__",
+    )
+    return hashlib.sha256(probe.encode("utf-8")).hexdigest()
+
+
 def _cache_key(anon_payload: dict, rubric_text: str, model_name: str) -> str:
-    """Hash anonymized input + rubric text + category enum + model name."""
+    """Hash anonymized input + rubric text + prompt template hash + model name."""
     canonical = {
         "input": {
             "headline": anon_payload.get("headline"),
@@ -27,6 +42,7 @@ def _cache_key(anon_payload: dict, rubric_text: str, model_name: str) -> str:
             "post_snippets": anon_payload.get("post_snippets") or [],
         },
         "rubric": rubric_text,
+        "prompt_template_hash": _prompt_template_hash(),
         "categories": list(VALID_CATEGORIES),
         "model": model_name,
     }
@@ -184,16 +200,15 @@ def rank_commenters(
             results.append(entry)
             continue
 
-        # Pace only between actual API calls; never sleep on cache hits.
-        if api_calls_made > 0 and delay_seconds > 0:
-            sleep_fn(delay_seconds)
-
         parsed = None
         err = None
         client_failed = False
         rate_limited = False
         prompt = build_prompt(anon_payload, rubric_text)
         for _attempt in range(2):
+            # Pace before every API call (including retry attempts), never on cache hits.
+            if api_calls_made > 0 and delay_seconds > 0:
+                sleep_fn(delay_seconds)
             try:
                 api_calls_made += 1
                 raw_reply = client.complete(prompt)

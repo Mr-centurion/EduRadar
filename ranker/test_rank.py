@@ -53,6 +53,7 @@ def test_valid_response_accepted() -> None:
             client,
             rubric_path="ranker/rubric.md",
             cache_path=str(Path(tmpdir) / "cache.json"),
+            delay_seconds=0,
         )
         assert len(out) == 1
         assert out[0]["profile_url"] == commenter["profile_url"]
@@ -80,6 +81,7 @@ def test_malformed_json_retried_then_marked_error() -> None:
             client,
             rubric_path="ranker/rubric.md",
             cache_path=str(Path(tmpdir) / "cache.json"),
+            delay_seconds=0,
         )
         assert len(client.calls) == 2
         assert out[0]["score"] is None
@@ -111,6 +113,7 @@ def test_evidence_not_in_input_dropped_and_flagged() -> None:
             client,
             rubric_path="ranker/rubric.md",
             cache_path=str(Path(tmpdir) / "cache.json"),
+            delay_seconds=0,
         )
         assert out[0]["evidence"] == ["Sales Director"]
         assert out[0]["evidence_unverified"] is True
@@ -132,6 +135,7 @@ def test_is_post_author_excluded() -> None:
             client,
             rubric_path="ranker/rubric.md",
             cache_path=str(Path(tmpdir) / "cache.json"),
+            delay_seconds=0,
         )
         assert len(client.calls) == 0
         assert out[0]["excluded"] is True
@@ -169,7 +173,7 @@ def test_cache_hit_makes_zero_client_calls() -> None:
 
 def test_real_commenters_prompt_anonymization() -> None:
     selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
-    raw_rows = fetch_comments([p["post_url"] for p in selected], live=False, cache_dir="raw", selected_posts=selected)
+    raw_rows = json.loads(Path("raw/raw_comments_1.json").read_text(encoding="utf-8"))
     attributed, _ = attribute_comments(raw_rows, selected)
     built = build_commenters(attributed, selected)
     rubric = Path("ranker/rubric.md").read_text(encoding="utf-8")
@@ -234,27 +238,31 @@ def test_llm_client_retries_transient_and_not_4xx() -> None:
     assert sdk_503.models.calls == 4
     assert sleeps == [2, 4, 8]
 
-    # Non-transient 400 -> 0 retries.
-    sleeps_400: list[float] = []
+    # Non-transient 400 and 401 -> 0 retries.
+    for bad_code, bad_status in ((400, "INVALID_ARGUMENT"), (401, "UNAUTHENTICATED")):
+        sleeps_4xx: list[float] = []
 
-    class Always400Models:
-        def __init__(self) -> None:
-            self.calls = 0
+        class Always4xxModels:
+            def __init__(self) -> None:
+                self.calls = 0
 
-        def generate_content(self, **_kwargs):
-            self.calls += 1
-            raise FakeAPIError("bad request", 400, "INVALID_ARGUMENT")
+            def generate_content(self, **_kwargs):
+                self.calls += 1
+                raise FakeAPIError("bad request KEY_SECRET secret_prompt_text", bad_code, bad_status)
 
-    sdk_400 = type("SDK", (), {"models": Always400Models()})()
-    c400 = LLMClient(api_key="KEY_SECRET", model_name="m", sdk_client=sdk_400, sleep_fn=sleeps_400.append)
-    try:
-        c400.complete("prompt")
-        raise AssertionError("Expected RuntimeError on 400")
-    except RuntimeError as exc:
-        assert "400" in str(exc)
-        assert "INVALID_ARGUMENT" in str(exc)
-    assert sdk_400.models.calls == 1
-    assert sleeps_400 == []
+        sdk_4xx = type("SDK", (), {"models": Always4xxModels()})()
+        c4xx = LLMClient(api_key="KEY_SECRET", model_name="m", sdk_client=sdk_4xx, sleep_fn=sleeps_4xx.append)
+        try:
+            c4xx.complete("secret_prompt_text")
+            raise AssertionError(f"Expected RuntimeError on {bad_code}")
+        except RuntimeError as exc:
+            msg = str(exc)
+            assert str(bad_code) in msg
+            assert bad_status in msg
+            assert "KEY_SECRET" not in msg
+            assert "secret_prompt_text" not in msg
+        assert sdk_4xx.models.calls == 1
+        assert sleeps_4xx == []
 
 
 def test_partial_failure_continues_and_caches_first_two() -> None:
@@ -395,6 +403,74 @@ def test_pacing_sleeps_between_api_calls_only_and_skips_cache() -> None:
         assert sleeps2 == []  # 0 sleeps on cache hits
 
 
+def test_prompt_template_change_invalidates_cache() -> None:
+    import ranker.rank as rank_mod
+
+    commenter = {
+        "profile_url": "https://www.linkedin.com/in/tmpl-1",
+        "headline": "Principal",
+        "country_hint": None,
+        "is_post_author": False,
+        "comment_texts": ["Hello"],
+        "post_snippets": ["K12"],
+    }
+    reply = json.dumps({
+        "score": 8,
+        "category": "school_leader",
+        "indicators": ["Principal"],
+        "evidence": ["Principal"],
+        "reason": "Leader.",
+        "confidence": "high",
+    })
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cache_file = str(Path(tmpdir) / "cache.json")
+        c1 = MockClient([reply])
+        rank_commenters([commenter], c1, rubric_path="ranker/rubric.md", cache_path=cache_file, delay_seconds=0)
+        assert len(c1.calls) == 1
+
+        orig_build = rank_mod.build_prompt
+        try:
+            rank_mod.build_prompt = lambda com, rub: orig_build(com, rub) + "\nEXTRA_TEMPLATE_LINE"
+            c2 = MockClient([reply])
+            rank_commenters([commenter], c2, rubric_path="ranker/rubric.md", cache_path=cache_file, delay_seconds=0)
+            assert len(c2.calls) == 1  # cache miss due to template change
+        finally:
+            rank_mod.build_prompt = orig_build
+
+
+def test_pacing_applies_before_retry_attempt() -> None:
+    commenter = {
+        "profile_url": "https://www.linkedin.com/in/retry-pace",
+        "headline": "Principal",
+        "country_hint": None,
+        "is_post_author": False,
+        "comment_texts": ["Hello"],
+        "post_snippets": ["K12"],
+    }
+    good = json.dumps({
+        "score": 8,
+        "category": "school_leader",
+        "indicators": ["Principal"],
+        "evidence": ["Principal"],
+        "reason": "Leader.",
+        "confidence": "high",
+    })
+    sleeps: list[float] = []
+    client = MockClient(["not json", good])
+    with tempfile.TemporaryDirectory() as tmpdir:
+        out = rank_commenters(
+            [commenter],
+            client,
+            rubric_path="ranker/rubric.md",
+            cache_path=str(Path(tmpdir) / "cache.json"),
+            delay_seconds=5.0,
+            sleep_fn=sleeps.append,
+        )
+        assert len(client.calls) == 2
+        assert out[0]["score"] == 8
+        assert sleeps == [5.0]  # slept before the retry attempt
+
+
 if __name__ == "__main__":
     test_valid_response_accepted()
     print("PASS: test_valid_response_accepted")
@@ -416,3 +492,7 @@ if __name__ == "__main__":
     print("PASS: test_invalid_category_retried_and_rejected")
     test_pacing_sleeps_between_api_calls_only_and_skips_cache()
     print("PASS: test_pacing_sleeps_between_api_calls_only_and_skips_cache")
+    test_prompt_template_change_invalidates_cache()
+    print("PASS: test_prompt_template_change_invalidates_cache")
+    test_pacing_applies_before_retry_attempt()
+    print("PASS: test_pacing_applies_before_retry_attempt")
