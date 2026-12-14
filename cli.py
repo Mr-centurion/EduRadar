@@ -17,11 +17,14 @@ from ranker.rank import rank_commenters
 STAGES = ("fetch", "clean", "comments", "commenters", "rank", "export")
 
 
-def _check_live_guards(rubric_path: str) -> None:
+def _check_apify_guard() -> None:
     if not ACTOR_SCHEMA_VERIFIED:
         raise RuntimeError(
             "Live mode blocked: comments actor schema and $0.50 cap are unverified (ACTOR_SCHEMA_VERIFIED=False)."
         )
+
+
+def _check_rank_live_guards(rubric_path: str) -> None:
     rubric_text = Path(rubric_path).read_text(encoding="utf-8")
     first_line = rubric_text.splitlines()[0] if rubric_text.splitlines() else ""
     if not first_line.startswith("# AUTHOR: "):
@@ -45,15 +48,18 @@ def run_pipeline(
     """Execute one stage or the full EduRadar pipeline; print counts only."""
     cache_dir = Path(from_cache)
     selected_path = Path(selected_file) if selected_file else (cache_dir / "selected_posts.json")
+    stages_to_run = (stage,) if stage else STAGES
 
     if live:
         try:
-            _check_live_guards(rubric_path)
+            if any(s in stages_to_run for s in ("fetch", "comments")):
+                _check_apify_guard()
+            if "rank" in stages_to_run:
+                _check_rank_live_guards(rubric_path)
         except RuntimeError as exc:
             print(str(exc), file=sys.stderr)
             sys.exit(1)
 
-    stages_to_run = (stage,) if stage else STAGES
     if not live and any(s in stages_to_run for s in ("comments", "commenters", "rank", "export")):
         if not comments_file:
             print("Error: --comments-file PATH is required in cache mode.", file=sys.stderr)

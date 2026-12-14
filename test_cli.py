@@ -1,9 +1,14 @@
 """Offline tests for cli.py using synthetic fixtures and patched network layer."""
 
 import json
+import socket
 import tempfile
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
+
+import httpx
+import requests
 
 from cli import run_pipeline
 
@@ -79,14 +84,36 @@ def _make_synthetic_fixtures(tmp: Path) -> tuple[Path, Path, Path, Path]:
     return posts_f, sel_f, com_f, rub_f
 
 
-def test_full_pipeline_offline_with_network_blocked() -> None:
+class NetworkBlockedError(BaseException):
+    """Raised when a blocked network transport is called; bypasses except Exception."""
+
+
+@contextmanager
+def _block_all_network():
+    """Patch urllib, socket, httpx, and requests so any network call fails immediately."""
     orig_urlopen = urllib.request.urlopen
+    orig_connect = socket.create_connection
+    orig_httpx = httpx.Client.request
+    orig_requests = requests.Session.request
 
-    def forbid_network(*_args, **_kwargs):
-        raise AssertionError("Network call attempted in offline mode")
+    def forbid(*_args, **_kwargs):
+        raise NetworkBlockedError("Network call attempted in offline mode")
 
-    urllib.request.urlopen = forbid_network
+    urllib.request.urlopen = forbid
+    socket.create_connection = forbid
+    httpx.Client.request = forbid
+    requests.Session.request = forbid
     try:
+        yield
+    finally:
+        urllib.request.urlopen = orig_urlopen
+        socket.create_connection = orig_connect
+        httpx.Client.request = orig_httpx
+        requests.Session.request = orig_requests
+
+
+def test_full_pipeline_offline_with_network_blocked() -> None:
+    with _block_all_network():
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             posts_f, sel_f, com_f, rub_f = _make_synthetic_fixtures(tmp)
@@ -111,8 +138,6 @@ def test_full_pipeline_offline_with_network_blocked() -> None:
             assert (out_dir / "eduradar_results.csv").exists()
             assert (out_dir / "eduradar_results.json").exists()
             assert client.calls == 2
-    finally:
-        urllib.request.urlopen = orig_urlopen
 
 
 def test_comments_file_required_in_cache_mode() -> None:
@@ -176,6 +201,98 @@ def test_429_exit_code_2_propagates_and_rerun_resumes() -> None:
         assert res["rankings"] == 2
 
 
+def test_live_stage_guards_split() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        posts_f, sel_f, com_f, rub_f = _make_synthetic_fixtures(tmp)
+
+        # (a) --stage fetch --live -> blocked by unverified actor schema
+        try:
+            run_pipeline(live=True, from_cache=str(tmp), stage="fetch")
+            raise AssertionError("Expected SystemExit(1) for --stage fetch --live")
+        except SystemExit as exc:
+            assert exc.code == 1
+
+        # (b) --stage comments --live -> blocked by unverified actor schema
+        try:
+            run_pipeline(live=True, from_cache=str(tmp), selected_file=str(sel_f), stage="comments")
+            raise AssertionError("Expected SystemExit(1) for --stage comments --live")
+        except SystemExit as exc:
+            assert exc.code == 1
+
+        # (c) --stage rank --live passes actor schema guard with mocked client,
+        #     and still fails if rubric lacks '# AUTHOR: '
+        client = MockClient()
+        res = run_pipeline(
+            live=True,
+            from_cache=str(tmp),
+            comments_file=str(com_f),
+            selected_file=str(sel_f),
+            rubric_path=str(rub_f),
+            cache_path=str(tmp / "cache.json"),
+            stage="rank",
+            llm_client=client,
+            delay_seconds=0,
+        )
+        assert res["rankings"] == 2
+        assert client.calls == 2
+
+        bad_rubric = tmp / "bad_rubric.md"
+        bad_rubric.write_text("Missing author header\n", encoding="utf-8")
+        try:
+            run_pipeline(
+                live=True,
+                from_cache=str(tmp),
+                comments_file=str(com_f),
+                selected_file=str(sel_f),
+                rubric_path=str(bad_rubric),
+                stage="rank",
+                llm_client=MockClient(),
+            )
+            raise AssertionError("Expected SystemExit(1) for missing # AUTHOR: ")
+        except SystemExit as exc:
+            assert exc.code == 1
+
+        # (d) full --live pipeline fails at Apify guard
+        try:
+            run_pipeline(live=True, from_cache=str(tmp), rubric_path=str(rub_f))
+            raise AssertionError("Expected SystemExit(1) for full --live pipeline")
+        except SystemExit as exc:
+            assert exc.code == 1
+
+
+def test_network_block_catches_httpx_and_urllib() -> None:
+    with _block_all_network():
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            posts_f, sel_f, com_f, rub_f = _make_synthetic_fixtures(tmp)
+
+            class LeakyClient:
+                is_live = False
+                model_name = "leaky"
+
+                def complete(self, _prompt: str) -> str:
+                    httpx.Client().request("GET", "https://example.com")
+                    return "{}"
+
+            try:
+                run_pipeline(
+                    live=False,
+                    from_cache=str(tmp),
+                    comments_file=str(com_f),
+                    posts_file=str(posts_f),
+                    selected_file=str(sel_f),
+                    rubric_path=str(rub_f),
+                    cache_path=str(tmp / "cache.json"),
+                    stage="rank",
+                    llm_client=LeakyClient(),
+                    delay_seconds=0,
+                )
+                raise AssertionError("Expected NetworkBlockedError from blocked httpx")
+            except NetworkBlockedError as exc:
+                assert "Network call attempted" in str(exc)
+
+
 if __name__ == "__main__":
     test_full_pipeline_offline_with_network_blocked()
     print("PASS: test_full_pipeline_offline_with_network_blocked")
@@ -185,3 +302,7 @@ if __name__ == "__main__":
     print("PASS: test_live_mode_blocked_when_actor_schema_unverified")
     test_429_exit_code_2_propagates_and_rerun_resumes()
     print("PASS: test_429_exit_code_2_propagates_and_rerun_resumes")
+    test_live_stage_guards_split()
+    print("PASS: test_live_stage_guards_split")
+    test_network_block_catches_httpx_and_urllib()
+    print("PASS: test_network_block_catches_httpx_and_urllib")
