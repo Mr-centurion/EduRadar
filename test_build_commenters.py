@@ -223,6 +223,9 @@ def test_module3_to_module4_integration() -> None:
 
 
 def test_real_comments_integration_and_country_hints() -> None:
+    if not Path("raw").exists():
+        print("SKIP: raw/ not present")
+        return
     selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
     raw_rows = json.loads(Path("raw/raw_comments_1.json").read_text(encoding="utf-8"))
     attributed, unattributed = attribute_comments(raw_rows, selected)
@@ -267,6 +270,9 @@ def test_real_comments_integration_and_country_hints() -> None:
 
 
 def test_file2_replies_headlines_and_no_pictures() -> None:
+    if not Path("raw").exists():
+        print("SKIP: raw/ not present")
+        return
     selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
     raw_rows = json.loads(Path("raw/raw_comments_2.json").read_text(encoding="utf-8"))
     assert len(raw_rows) == 28
@@ -274,6 +280,11 @@ def test_file2_replies_headlines_and_no_pictures() -> None:
     attributed, unattributed = attribute_comments(raw_rows, selected)
     assert len(attributed) == 28
     assert len(unattributed) == 0
+    top_counts = [
+        sum(1 for r in attributed if r["source_post_id"] == p["post_id"])
+        for p in selected
+    ]
+    assert top_counts == [6, 4, 8, 8, 2]
 
     res = build_commenters(attributed, selected)
     assert len(res["unresolved"]) == 0
@@ -281,6 +292,7 @@ def test_file2_replies_headlines_and_no_pictures() -> None:
     assert len(replies) == 2
     assert all(r["parent_comment_id"] for r in replies)
     assert len(res["comments"]) == 30
+    assert len(res["commenters"]) == 29
 
     # Ensure picture/image fields are never stored.
     for row in res["commenters"] + res["comments"]:

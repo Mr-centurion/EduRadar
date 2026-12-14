@@ -172,6 +172,9 @@ def test_cache_hit_makes_zero_client_calls() -> None:
 
 
 def test_real_commenters_prompt_anonymization() -> None:
+    if not Path("raw").exists():
+        print("SKIP: raw/ not present")
+        return
     selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
     raw_rows = json.loads(Path("raw/raw_comments_1.json").read_text(encoding="utf-8"))
     attributed, _ = attribute_comments(raw_rows, selected)

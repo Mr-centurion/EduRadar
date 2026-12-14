@@ -24,6 +24,9 @@ def _make_post(
 
 
 def test_real_raw_posts() -> None:
+    if not Path("raw").exists():
+        print("SKIP: raw/ not present")
+        return
     raw_posts = json.loads(Path("raw/posts_20261213_run1.json").read_text(encoding="utf-8"))
     selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
 

@@ -16,13 +16,23 @@ from fetch_comments import (
 )
 
 
+SYNTHETIC_SELECTED = [
+    {
+        "post_id": f"post-{i}",
+        "post_url": f"https://www.linkedin.com/posts/author{i}_activity-post-{i}",
+        "author_name": f"Author {i}",
+        "displayed_comment_count": 2,
+    }
+    for i in range(1, 6)
+]
+
+
 def _load_selected() -> list[dict]:
     return json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
 
 
 def test_live_blocked_when_unverified() -> None:
-    selected = _load_selected()
-    post_urls = [p["post_url"] for p in selected]
+    post_urls = [p["post_url"] for p in SYNTHETIC_SELECTED]
     assert ACTOR_SCHEMA_VERIFIED is False
     try:
         fetch_comments(post_urls, live=True)
@@ -32,8 +42,7 @@ def test_live_blocked_when_unverified() -> None:
 
 
 def test_mocked_actor_client() -> None:
-    selected = _load_selected()
-    post_urls = [p["post_url"] for p in selected]
+    post_urls = [p["post_url"] for p in SYNTHETIC_SELECTED]
     captured_requests = []
 
     def fake_actor_client(req: dict) -> list[dict]:
@@ -58,7 +67,7 @@ def test_mocked_actor_client() -> None:
 
 
 def test_duplicate_comment_id_preserves_both_source_links() -> None:
-    selected = _load_selected()[:2]
+    selected = SYNTHETIC_SELECTED[:2]
     rows = [
         {"id": "dup-comment-1", "postUrl": selected[0]["post_url"], "text": "first"},
         {"id": "dup-comment-1", "postUrl": selected[1]["post_url"], "text": "second"},
@@ -73,7 +82,7 @@ def test_duplicate_comment_id_preserves_both_source_links() -> None:
 
 
 def test_missing_ambiguous_and_empty_attribution() -> None:
-    selected = _load_selected()[:2]
+    selected = SYNTHETIC_SELECTED[:2]
 
     attr_empty, unattr_empty = attribute_comments([], selected)
     assert attr_empty == [] and unattr_empty == []
@@ -95,13 +104,17 @@ def test_missing_ambiguous_and_empty_attribution() -> None:
 
 
 def test_fixture_classification_and_invalid_post_search_rejected() -> None:
-    selected = _load_selected()
+    selected = SYNTHETIC_SELECTED
     post_urls = [p["post_url"] for p in selected]
 
     assert classify_comments_fixture([], selected)[0] == FIXTURE_EMPTY
     assert classify_comments_fixture([{"id": "c1"}], selected)[0] == FIXTURE_UNSUPPORTED
 
-    raw_invalid = json.loads(Path("raw/INVALID_5urls_search.json").read_text(encoding="utf-8"))
+    raw_invalid = [{"type": "post", "id": "p-bad", "query": {"search": "5 URLS"}}]
+    if Path("raw/INVALID_5urls_search.json").exists():
+        raw_invalid = json.loads(Path("raw/INVALID_5urls_search.json").read_text(encoding="utf-8"))
+        selected = _load_selected()
+        post_urls = [p["post_url"] for p in selected]
     status, reason = classify_comments_fixture(raw_invalid, selected)
     assert status == FIXTURE_INVALID_POST_SEARCH
     assert 'type=="post"' in reason
@@ -132,6 +145,9 @@ def test_fixture_classification_and_invalid_post_search_rejected() -> None:
 
 
 def test_optional_offline_coverage_replay() -> None:
+    if not Path("raw").exists():
+        print("SKIP: raw/ not present")
+        return
     selected = _load_selected()
     raw_rows = json.loads(Path("raw/raw_comments_1.json").read_text(encoding="utf-8"))
 
@@ -155,23 +171,30 @@ def test_optional_offline_coverage_replay() -> None:
 
 
 def test_file2_attribution_and_urn_crosscheck() -> None:
+    # Cross-check: URN postId disagreeing with query.post activity-<id> must be ambiguous.
+    s_syn = SYNTHETIC_SELECTED[:2]
+    bad_row = {
+        "id": "c-disagree",
+        "postId": "urn:li:activity:111",
+        "query": {"post": "https://www.linkedin.com/posts/x_activity-222"},
+    }
+    attr_bad, unattr_bad = attribute_comments([bad_row], [
+        {"post_id": "111", "post_url": "https://www.linkedin.com/posts/x_activity-111"},
+        {"post_id": "222", "post_url": "https://www.linkedin.com/posts/x_activity-222"},
+    ])
+    assert attr_bad == []
+    assert len(unattr_bad) == 1
+    assert unattr_bad[0]["attribution_error"] == "ambiguous_source_post"
+
+    if not Path("raw").exists():
+        print("SKIP: raw/ not present")
+        return
     selected = _load_selected()
     raw_rows = json.loads(Path("raw/raw_comments_2.json").read_text(encoding="utf-8"))
     assert len(raw_rows) == 28
     attributed, unattributed = attribute_comments(raw_rows, selected)
     assert len(attributed) == 28
     assert len(unattributed) == 0
-
-    # Cross-check: URN postId disagreeing with query.post activity-<id> must be ambiguous.
-    bad_row = {
-        "id": "c-disagree",
-        "postId": f"urn:li:activity:{selected[0]['post_id']}",
-        "query": {"post": selected[1]["post_url"]},
-    }
-    attr_bad, unattr_bad = attribute_comments([bad_row], selected)
-    assert attr_bad == []
-    assert len(unattr_bad) == 1
-    assert unattr_bad[0]["attribution_error"] == "ambiguous_source_post"
 
 
 if __name__ == "__main__":

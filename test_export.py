@@ -105,6 +105,9 @@ def test_synthetic_two_posts_post_author_and_formula_neutralisation() -> None:
 
 
 def test_real_comments_export_coverage_and_shape() -> None:
+    if not Path("raw").exists():
+        print("SKIP: raw/ not present")
+        return
     selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
     raw_rows = json.loads(Path("raw/raw_comments_1.json").read_text(encoding="utf-8"))
     attributed, _ = attribute_comments(raw_rows, selected)
