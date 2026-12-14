@@ -7,8 +7,15 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-import httpx
-import requests
+try:
+    import httpx
+except ImportError:
+    httpx = None
+
+try:
+    import requests
+except ImportError:
+    requests = None
 
 from cli import run_pipeline
 
@@ -90,26 +97,34 @@ class NetworkBlockedError(BaseException):
 
 @contextmanager
 def _block_all_network():
-    """Patch urllib, socket, httpx, and requests so any network call fails immediately."""
+    """Patch urllib, socket, and optional httpx/requests so any network call fails immediately."""
     orig_urlopen = urllib.request.urlopen
     orig_connect = socket.create_connection
-    orig_httpx = httpx.Client.request
-    orig_requests = requests.Session.request
+    orig_httpx = httpx.Client.request if httpx is not None else None
+    orig_requests = requests.Session.request if requests is not None else None
 
     def forbid(*_args, **_kwargs):
         raise NetworkBlockedError("Network call attempted in offline mode")
 
+    patched = ["urllib.request.urlopen", "socket.create_connection"]
     urllib.request.urlopen = forbid
     socket.create_connection = forbid
-    httpx.Client.request = forbid
-    requests.Session.request = forbid
+    if httpx is not None:
+        httpx.Client.request = forbid
+        patched.append("httpx.Client.request")
+    if requests is not None:
+        requests.Session.request = forbid
+        patched.append("requests.Session.request")
+    print(f"NETWORK_PATCHED: {patched}")
     try:
         yield
     finally:
         urllib.request.urlopen = orig_urlopen
         socket.create_connection = orig_connect
-        httpx.Client.request = orig_httpx
-        requests.Session.request = orig_requests
+        if httpx is not None:
+            httpx.Client.request = orig_httpx
+        if requests is not None:
+            requests.Session.request = orig_requests
 
 
 def test_full_pipeline_offline_with_network_blocked() -> None:
@@ -272,7 +287,9 @@ def test_network_block_catches_httpx_and_urllib() -> None:
                 model_name = "leaky"
 
                 def complete(self, _prompt: str) -> str:
-                    httpx.Client().request("GET", "https://example.com")
+                    if httpx is not None:
+                        httpx.Client().request("GET", "https://example.com")
+                    urllib.request.urlopen("https://example.com")
                     return "{}"
 
             try:
