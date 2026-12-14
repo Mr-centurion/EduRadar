@@ -1,6 +1,7 @@
 """Module 3: Fetch LinkedIn post comments from cache or Apify and preserve source post links."""
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -33,6 +34,25 @@ def _normalize_url(url: str | None) -> str:
     return url.split("?", 1)[0].strip().lower().rstrip("/")
 
 
+def _extract_post_id(val: object) -> str | None:
+    """Extract exact post_id string, unwrapping 'urn:li:activity:<digits>' if present."""
+    if val is None:
+        return None
+    s = str(val).strip()
+    if s.startswith("urn:li:activity:"):
+        tail = s[len("urn:li:activity:"):]
+        return tail if tail.isdigit() else None
+    return s or None
+
+
+def _extract_activity_id_from_url(url: object) -> str | None:
+    """Extract numeric activity ID from a LinkedIn post URL containing 'activity-<digits>'."""
+    if not url:
+        return None
+    m = re.search(r"activity-(\d+)", str(url))
+    return m.group(1) if m else None
+
+
 def build_actor_request(post_urls: list[str], actor_input_overrides: dict | None = None) -> dict:
     """Build request descriptor with selected URLs; unresolved settings are omitted."""
     actor_input = {"post_urls": list(post_urls)}
@@ -59,6 +79,7 @@ def _has_source_post_field(row: dict) -> bool:
             row.get("sourcePostId"),
             query.get("postUrl"),
             query.get("url"),
+            query.get("post"),
             query.get("postId"),
         )
     )
@@ -197,6 +218,7 @@ def attribute_comments(
             row.get("inputUrl"),
             query.get("postUrl"),
             query.get("url"),
+            query.get("post"),
         ]
         candidate_ids = [
             row.get("postId"),
@@ -206,22 +228,32 @@ def attribute_comments(
         ]
 
         matches: dict[str, tuple[str, str]] = {}
+        explicit_ids_seen: set[str] = set()
         for u in candidate_urls:
             norm = _normalize_url(u)
             if norm in by_url:
                 pid, purl = by_url[norm]
                 matches[pid] = (pid, purl)
+            url_id = _extract_activity_id_from_url(u)
+            if url_id:
+                explicit_ids_seen.add(url_id)
+                if url_id in by_id:
+                    pid, purl = by_id[url_id]
+                    matches[pid] = (pid, purl)
         for cid in candidate_ids:
-            if cid is not None and str(cid) in by_id:
-                pid, purl = by_id[str(cid)]
-                matches[pid] = (pid, purl)
+            extracted = _extract_post_id(cid)
+            if extracted:
+                explicit_ids_seen.add(extracted)
+                if extracted in by_id:
+                    pid, purl = by_id[extracted]
+                    matches[pid] = (pid, purl)
 
         if len(matches) == 0:
             flagged = dict(row)
             flagged["attribution_error"] = "missing_source_post"
             unattributed.append(flagged)
             continue
-        if len(matches) > 1:
+        if len(matches) > 1 or len(explicit_ids_seen) > 1:
             flagged = dict(row)
             flagged["attribution_error"] = "ambiguous_source_post"
             unattributed.append(flagged)

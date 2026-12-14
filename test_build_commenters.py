@@ -224,8 +224,7 @@ def test_module3_to_module4_integration() -> None:
 
 def test_real_comments_integration_and_country_hints() -> None:
     selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
-    post_urls = [p["post_url"] for p in selected]
-    raw_rows = fetch_comments(post_urls, live=False, cache_dir="raw", selected_posts=selected)
+    raw_rows = json.loads(Path("raw/raw_comments_1.json").read_text(encoding="utf-8"))
     attributed, unattributed = attribute_comments(raw_rows, selected)
     assert len(unattributed) == 0
 
@@ -267,6 +266,36 @@ def test_real_comments_integration_and_country_hints() -> None:
     )
 
 
+def test_file2_replies_headlines_and_no_pictures() -> None:
+    selected = json.loads(Path("raw/selected_posts.json").read_text(encoding="utf-8"))
+    raw_rows = json.loads(Path("raw/raw_comments_2.json").read_text(encoding="utf-8"))
+    assert len(raw_rows) == 28
+
+    attributed, unattributed = attribute_comments(raw_rows, selected)
+    assert len(attributed) == 28
+    assert len(unattributed) == 0
+
+    res = build_commenters(attributed, selected)
+    assert len(res["unresolved"]) == 0
+    replies = [c for c in res["comments"] if c["is_reply"]]
+    assert len(replies) == 2
+    assert all(r["parent_comment_id"] for r in replies)
+    assert len(res["comments"]) == 30
+
+    # Ensure picture/image fields are never stored.
+    for row in res["commenters"] + res["comments"]:
+        assert not any("picture" in k.lower() or "photo" in k.lower() or "image" in k.lower() for k in row.keys())
+
+    post_author_count = sum(1 for c in res["commenters"] if c["is_post_author"])
+    real_headline_count = sum(1 for c in res["commenters"] if c["headline"] is not None)
+    print(
+        f"FILE2_COUNTS: top_level={len(raw_rows)}, replies={len(replies)}, "
+        f"flattened_comments={len(res['comments'])}, unique_commenters={len(res['commenters'])}, "
+        f"unresolved={len(res['unresolved'])}, is_post_author={post_author_count}, "
+        f"real_headlines={real_headline_count}"
+    )
+
+
 if __name__ == "__main__":
     test_same_profile_different_query_strings_across_two_posts()
     print("PASS: test_same_profile_different_query_strings_across_two_posts")
@@ -282,3 +311,5 @@ if __name__ == "__main__":
     print("PASS: test_module3_to_module4_integration")
     test_real_comments_integration_and_country_hints()
     print("PASS: test_real_comments_integration_and_country_hints")
+    test_file2_replies_headlines_and_no_pictures()
+    print("PASS: test_file2_replies_headlines_and_no_pictures")

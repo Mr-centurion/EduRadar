@@ -77,8 +77,9 @@ def build_commenters(
     comments_out: list[dict] = []
     unresolved: list[dict] = []
 
-    for idx, row in enumerate(comment_rows):
-        # Resolve source post if not already attributed by fetch_comments.
+    # Resolve attribution, flatten replies, and build commenters/comments in input order.
+    row_counter = 0
+    for row in comment_rows:
         if row.get("source_post_id") and row.get("source_post_url"):
             resolved_row = row
         else:
@@ -90,73 +91,96 @@ def build_commenters(
                 continue
             resolved_row = attr[0]
 
-        actor = _extract_actor(resolved_row)
-        raw_profile_url = (
-            actor.get("linkedinUrl")
-            or actor.get("profileUrl")
-            or resolved_row.get("profile_url")
-            or resolved_row.get("commenter_profile_url")
-        )
-        profile_url = clean_profile_url(raw_profile_url)
-        if not profile_url:
-            item = dict(resolved_row)
-            item["unresolved_reason"] = "missing_profile_url"
-            unresolved.append(item)
-            continue
+        batch: list[tuple[dict, bool, str | None]] = [(resolved_row, False, None)]
+        parent_id = str(resolved_row.get("id") or "")
+        for rep in (resolved_row.get("replies") or []):
+            if isinstance(rep, dict):
+                rep_row = dict(rep)
+                rep_row["source_post_id"] = resolved_row["source_post_id"]
+                rep_row["source_post_url"] = resolved_row["source_post_url"]
+                batch.append((rep_row, True, parent_id))
 
-        post_id = str(resolved_row["source_post_id"])
-        post_url = resolved_row["source_post_url"]
-        name = fix_mojibake(actor.get("name") or resolved_row.get("name") or "")
-        headline = _clean_headline(actor.get("position") or actor.get("headline") or resolved_row.get("headline"))
-        # Weak hint derived solely from profile URL subdomain; never use for scoring.
-        country_hint = country_hint_from_url(profile_url)
-        text = resolved_row.get("commentary") or resolved_row.get("text") or ""
-        commented_at = (
-            resolved_row.get("createdAt")
-            or resolved_row.get("commented_at")
-            or (resolved_row.get("postedAt") or {}).get("date")
-            or ""
-        )
-        raw_comment_id = str(resolved_row.get("id") or "")
-        comment_row_id = f"{post_id}:{raw_comment_id}:{idx}" if raw_comment_id else f"{post_id}:row:{idx}"
-        profile_path = urlparse(profile_url).path.rstrip("/").lower()
-        is_post_author = bool(
-            post_author_paths_by_id.get(post_id) and profile_path == post_author_paths_by_id[post_id]
-        )
+        for item_row, is_reply, parent_comment_id in batch:
+            idx = row_counter
+            row_counter += 1
+            actor = _extract_actor(item_row)
+            raw_profile_url = (
+                actor.get("linkedinUrl")
+                or actor.get("profileUrl")
+                or item_row.get("profile_url")
+                or item_row.get("commenter_profile_url")
+            )
+            profile_url = clean_profile_url(raw_profile_url)
+            if not profile_url:
+                item = dict(item_row)
+                item["unresolved_reason"] = "missing_profile_url"
+                unresolved.append(item)
+                continue
 
-        comments_out.append({
-            "comment_row_id": comment_row_id,
-            "comment_id": raw_comment_id,
-            "post_id": post_id,
-            "post_url": post_url,
-            "profile_url": profile_url,
-            "text": text,
-            "commented_at": commented_at,
-            "is_post_author": is_post_author,
-        })
+            post_id = str(item_row["source_post_id"])
+            post_url = item_row["source_post_url"]
+            name = fix_mojibake(actor.get("name") or item_row.get("name") or "")
+            actor_headline = _clean_headline(actor.get("headline") or item_row.get("headline"))
+            position = _clean_headline(actor.get("position"))
+            # Ranker uses headline, falling back to position; picture/image fields are never stored.
+            headline = actor_headline if actor_headline is not None else position
+            # Weak hint derived solely from profile URL subdomain; never use for scoring.
+            country_hint = country_hint_from_url(profile_url)
+            text = item_row.get("commentary") or item_row.get("text") or ""
+            commented_at = (
+                item_row.get("createdAt")
+                or item_row.get("commented_at")
+                or (item_row.get("postedAt") or {}).get("date")
+                or ""
+            )
+            raw_comment_id = str(item_row.get("id") or "")
+            comment_row_id = f"{post_id}:{raw_comment_id}:{idx}" if raw_comment_id else f"{post_id}:row:{idx}"
+            profile_path = urlparse(profile_url).path.rstrip("/").lower()
+            is_post_author = bool(
+                post_author_paths_by_id.get(post_id) and profile_path == post_author_paths_by_id[post_id]
+            )
 
-        if profile_url not in commenters_by_url:
-            commenters_by_url[profile_url] = {
+            comments_out.append({
+                "comment_row_id": comment_row_id,
+                "comment_id": raw_comment_id,
+                "post_id": post_id,
+                "post_url": post_url,
                 "profile_url": profile_url,
-                "name": name,
-                "headline": headline,
-                "country_hint": country_hint,
+                "text": text,
+                "commented_at": commented_at,
                 "is_post_author": is_post_author,
-                "post_ids": [post_id],
-                "post_urls": [post_url],
-            }
-        else:
-            existing = commenters_by_url[profile_url]
-            if not existing["headline"] and headline:
-                existing["headline"] = headline
-            if not existing["country_hint"] and country_hint:
-                existing["country_hint"] = country_hint
-            if is_post_author:
-                existing["is_post_author"] = True
-            if post_id not in existing["post_ids"]:
-                existing["post_ids"].append(post_id)
-            if post_url not in existing["post_urls"]:
-                existing["post_urls"].append(post_url)
+                "is_reply": is_reply,
+                "parent_comment_id": parent_comment_id,
+            })
+
+            if profile_url not in commenters_by_url:
+                commenters_by_url[profile_url] = {
+                    "profile_url": profile_url,
+                    "name": name,
+                    "headline": headline,
+                    "actor_headline": actor_headline,
+                    "position": position,
+                    "country_hint": country_hint,
+                    "is_post_author": is_post_author,
+                    "post_ids": [post_id],
+                    "post_urls": [post_url],
+                }
+            else:
+                existing = commenters_by_url[profile_url]
+                if not existing["headline"] and headline:
+                    existing["headline"] = headline
+                if not existing["actor_headline"] and actor_headline:
+                    existing["actor_headline"] = actor_headline
+                if not existing["position"] and position:
+                    existing["position"] = position
+                if not existing["country_hint"] and country_hint:
+                    existing["country_hint"] = country_hint
+                if is_post_author:
+                    existing["is_post_author"] = True
+                if post_id not in existing["post_ids"]:
+                    existing["post_ids"].append(post_id)
+                if post_url not in existing["post_urls"]:
+                    existing["post_urls"].append(post_url)
 
     return {
         "commenters": list(commenters_by_url.values()),

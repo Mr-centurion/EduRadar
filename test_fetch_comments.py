@@ -133,9 +133,7 @@ def test_fixture_classification_and_invalid_post_search_rejected() -> None:
 
 def test_optional_offline_coverage_replay() -> None:
     selected = _load_selected()
-    post_urls = [p["post_url"] for p in selected]
-
-    raw_rows = fetch_comments(post_urls, live=False, cache_dir="raw", selected_posts=selected)
+    raw_rows = json.loads(Path("raw/raw_comments_1.json").read_text(encoding="utf-8"))
 
     attributed, unattributed = attribute_comments(raw_rows, selected)
     summary = summarize_coverage(selected, attributed, unattributed)
@@ -156,6 +154,26 @@ def test_optional_offline_coverage_replay() -> None:
     print("PASS: test_optional_offline_coverage_replay")
 
 
+def test_file2_attribution_and_urn_crosscheck() -> None:
+    selected = _load_selected()
+    raw_rows = json.loads(Path("raw/raw_comments_2.json").read_text(encoding="utf-8"))
+    assert len(raw_rows) == 28
+    attributed, unattributed = attribute_comments(raw_rows, selected)
+    assert len(attributed) == 28
+    assert len(unattributed) == 0
+
+    # Cross-check: URN postId disagreeing with query.post activity-<id> must be ambiguous.
+    bad_row = {
+        "id": "c-disagree",
+        "postId": f"urn:li:activity:{selected[0]['post_id']}",
+        "query": {"post": selected[1]["post_url"]},
+    }
+    attr_bad, unattr_bad = attribute_comments([bad_row], selected)
+    assert attr_bad == []
+    assert len(unattr_bad) == 1
+    assert unattr_bad[0]["attribution_error"] == "ambiguous_source_post"
+
+
 if __name__ == "__main__":
     test_live_blocked_when_unverified()
     print("PASS: test_live_blocked_when_unverified")
@@ -168,3 +186,5 @@ if __name__ == "__main__":
     test_fixture_classification_and_invalid_post_search_rejected()
     print("PASS: test_fixture_classification_and_invalid_post_search_rejected")
     test_optional_offline_coverage_replay()
+    test_file2_attribution_and_urn_crosscheck()
+    print("PASS: test_file2_attribution_and_urn_crosscheck")
