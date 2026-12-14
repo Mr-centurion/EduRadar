@@ -94,6 +94,14 @@ def compute_agreement(
     human_blank = [p for p in paired_all if p["h_score"] is None]
     model_null = [p for p in paired_all if p["m_score"] is None]
     both_scored = [p for p in paired_all if p["h_score"] is not None and p["m_score"] is not None]
+    human_scored_model_null = [p for p in paired_all if p["h_score"] is not None and p["m_score"] is None]
+    human_null_model_scored = [p for p in paired_all if p["h_score"] is None and p["m_score"] is not None]
+    both_null = [p for p in paired_all if p["h_score"] is None and p["m_score"] is None]
+
+    total = len(paired_all)
+    null_handling_agreement = ((len(both_scored) + len(both_null)) / total) if total else None
+    hs_mn_ids = [p["label_id"] for p in human_scored_model_null]
+    hn_ms_ids = [p["label_id"] for p in human_null_model_scored]
 
     both_cats = [p for p in paired_all if p["h_cat"] and p["m_cat"]]
     cat_matches = sum(1 for p in both_cats if p["h_cat"] == p["m_cat"])
@@ -108,25 +116,33 @@ def compute_agreement(
         within_2 = None
 
     if len(both_scored) < 5:
-        spearman_display = "n too small"
+        spearman_display = f"n too small (n={len(both_scored)})"
         spearman_val = None
     else:
         spearman_val = spearman_correlation(
             [p["h_score"] for p in both_scored],
             [p["m_score"] for p in both_scored],
         )
-        spearman_display = f"{spearman_val:.4f}" if spearman_val is not None else "undefined"
+        spearman_display = (
+            f"{spearman_val:.4f} (n={len(both_scored)})"
+            if spearman_val is not None
+            else f"undefined (n={len(both_scored)})"
+        )
 
-    human_top5 = {
-        p["label_id"]
-        for p in sorted(human_scored, key=lambda x: (-x["h_score"], x["label_id"]))[:5]
-    }
-    model_scored = [p for p in paired_all if p["m_score"] is not None]
-    model_top5 = {
-        p["label_id"]
-        for p in sorted(model_scored, key=lambda x: (-x["m_score"], x["label_id"]))[:5]
-    }
-    top5_overlap = len(human_top5 & model_top5)
+    if len(both_scored) < 5:
+        top5_overlap = None
+        top5_display = "n/a (both_scored < 5)"
+    else:
+        human_top5 = {
+            p["label_id"]
+            for p in sorted(both_scored, key=lambda x: (-x["h_score"], x["label_id"]))[:5]
+        }
+        model_top5 = {
+            p["label_id"]
+            for p in sorted(both_scored, key=lambda x: (-x["m_score"], x["label_id"]))[:5]
+        }
+        top5_overlap = len(human_top5 & model_top5)
+        top5_display = f"{top5_overlap}/5"
 
     confusion = Counter((p["h_cat"] or "none", p["m_cat"] or "none") for p in paired_all)
     false_highs = [p["label_id"] for p in both_scored if p["m_score"] >= 6 and p["h_score"] <= 3]
@@ -141,13 +157,19 @@ def compute_agreement(
         }
 
     lines = [
-        f"Counts: total={len(paired_all)}, human_scored={len(human_scored)}, "
+        f"Counts: total={total}, human_scored={len(human_scored)}, "
         f"human_blank={len(human_blank)}, model_null={len(model_null)}, both_scored={len(both_scored)}",
+        f"Four-way table: both_scored={len(both_scored)}, human_scored_model_null={len(human_scored_model_null)}, "
+        f"human_null_model_scored={len(human_null_model_scored)}, both_null={len(both_null)} "
+        f"(null-handling agreement={null_handling_agreement:.1%})"
+        if null_handling_agreement is not None
+        else "Four-way table: total=0",
+        f"Null disagreements: human_scored_model_null={hs_mn_ids}, human_null_model_scored={hn_ms_ids}",
         f"Category exact-match: {cat_matches}/{len(both_cats)} ({cat_match_rate:.1%})"
         if cat_match_rate is not None else "Category exact-match: n/a",
         f"Score agreement (n={len(both_scored)}): MAD={mad:.3f}, within_2={within_2:.1%}, Spearman={spearman_display}"
         if mad is not None else f"Score agreement (n=0): MAD=n/a, within_2=n/a, Spearman={spearman_display}",
-        f"Top-5 overlap: {top5_overlap}/5",
+        f"Top-5 overlap: {top5_display}",
         f"False highs (model>=6, human<=3): count={len(false_highs)}, ids={false_highs}",
         f"False lows (model<=3, human>=6): count={len(false_lows)}, ids={false_lows}",
         "Confidence check: " + ", ".join(
@@ -164,11 +186,17 @@ def compute_agreement(
     Path(report_path).write_text(report_text, encoding="utf-8")
 
     return {
-        "total": len(paired_all),
+        "total": total,
         "human_scored": len(human_scored),
         "human_blank": len(human_blank),
         "model_null": len(model_null),
         "both_scored": len(both_scored),
+        "human_scored_model_null": len(human_scored_model_null),
+        "human_null_model_scored": len(human_null_model_scored),
+        "both_null": len(both_null),
+        "null_handling_agreement": null_handling_agreement,
+        "human_scored_model_null_ids": hs_mn_ids,
+        "human_null_model_scored_ids": hn_ms_ids,
         "cat_match_rate": cat_match_rate,
         "mad": mad,
         "within_2": within_2,

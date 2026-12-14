@@ -113,6 +113,63 @@ def test_n_too_small_spearman() -> None:
         assert "n too small" in Path(rep).read_text(encoding="utf-8")
 
 
+def test_spearman_no_ties_extremes_and_four_element_tie() -> None:
+    # a. No ties: human [1,2,3,4], model [1,3,2,4] -> rho = 0.8
+    rho_a = spearman_correlation([1, 2, 3, 4], [1, 3, 2, 4])
+    assert rho_a is not None
+    assert math.isclose(rho_a, 0.8, abs_tol=1e-9)
+
+    # b. Perfect positive (1.0) and negative (-1.0)
+    assert math.isclose(spearman_correlation([1, 2, 3, 4, 5], [1, 2, 3, 4, 5]), 1.0, abs_tol=1e-9)
+    assert math.isclose(spearman_correlation([1, 2, 3, 4, 5], [5, 4, 3, 2, 1]), -1.0, abs_tol=1e-9)
+
+    # c. Tie case: human [1,2,2,4], model [1,3,2,4] -> 4.5 / sqrt(4.5 * 5.0) = sqrt(0.9)
+    rho_c = spearman_correlation([1, 2, 2, 4], [1, 3, 2, 4])
+    assert rho_c is not None
+    assert math.isclose(rho_c, math.sqrt(0.9), abs_tol=1e-9)
+
+
+def test_four_way_table_and_top5_na_when_both_scored_is_3() -> None:
+    # 8 commenters: 3 both_scored, 2 human_scored_model_null, 1 human_null_model_scored, 2 both_null
+    sheet_rows = [
+        {"label_id": "L01", "your_score": "8", "your_category": "school_leader"},
+        {"label_id": "L02", "your_score": "6", "your_category": "education_consultant"},
+        {"label_id": "L03", "your_score": "4", "your_category": "other"},
+        {"label_id": "L04", "your_score": "7", "your_category": "school_leader"},
+        {"label_id": "L05", "your_score": "5", "your_category": "other"},
+        {"label_id": "L06", "your_score": "", "your_category": ""},
+        {"label_id": "L07", "your_score": "", "your_category": ""},
+        {"label_id": "L08", "your_score": "", "your_category": ""},
+    ]
+    key_map = {f"L0{i}": f"https://www.linkedin.com/in/u{i}" for i in range(1, 9)}
+    ranked_rows = [
+        {"profile_url": "https://www.linkedin.com/in/u1", "score": 9, "category": "school_leader", "confidence": "high", "excluded": False},
+        {"profile_url": "https://www.linkedin.com/in/u2", "score": 6, "category": "education_consultant", "confidence": "medium", "excluded": False},
+        {"profile_url": "https://www.linkedin.com/in/u3", "score": 3, "category": "other", "confidence": "low", "excluded": False},
+        {"profile_url": "https://www.linkedin.com/in/u4", "score": None, "category": "unknown", "confidence": "low", "excluded": False},
+        {"profile_url": "https://www.linkedin.com/in/u5", "score": None, "category": "unknown", "confidence": "low", "excluded": False},
+        {"profile_url": "https://www.linkedin.com/in/u6", "score": 5, "category": "other", "confidence": "low", "excluded": False},
+        {"profile_url": "https://www.linkedin.com/in/u7", "score": None, "category": "unknown", "confidence": "low", "excluded": False},
+        {"profile_url": "https://www.linkedin.com/in/u8", "score": None, "category": "unknown", "confidence": "low", "excluded": False},
+    ]
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        s, k, r, rep = _write_fixture(Path(tmpdir), sheet_rows, key_map, ranked_rows)
+        res = compute_agreement(s, k, r, rep)
+        assert res["both_scored"] == 3
+        assert res["human_scored_model_null"] == 2
+        assert res["human_null_model_scored"] == 1
+        assert res["both_null"] == 2
+        assert res["both_scored"] + res["human_scored_model_null"] + res["human_null_model_scored"] + res["both_null"] == 8
+        assert math.isclose(res["null_handling_agreement"], 5 / 8, abs_tol=1e-9)
+        assert res["human_scored_model_null_ids"] == ["L04", "L05"]
+        assert res["human_null_model_scored_ids"] == ["L06"]
+        assert res["top5_overlap"] is None
+        report_txt = Path(rep).read_text(encoding="utf-8")
+        assert "Top-5 overlap: n/a (both_scored < 5)" in report_txt
+        assert "n too small (n=3)" in report_txt
+
+
 if __name__ == "__main__":
     test_spearman_with_tie_within2_top5_and_false_high()
     print("PASS: test_spearman_with_tie_within2_top5_and_false_high")
@@ -120,3 +177,7 @@ if __name__ == "__main__":
     print("PASS: test_missing_key_and_missing_ranked_stop")
     test_n_too_small_spearman()
     print("PASS: test_n_too_small_spearman")
+    test_spearman_no_ties_extremes_and_four_element_tie()
+    print("PASS: test_spearman_no_ties_extremes_and_four_element_tie")
+    test_four_way_table_and_top5_na_when_both_scored_is_3()
+    print("PASS: test_four_way_table_and_top5_na_when_both_scored_is_3")
