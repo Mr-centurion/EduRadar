@@ -21,9 +21,8 @@ sales post is NOT itself evidence of fit.
   directly with several schools' decision-makers.
 - 6-7: clear education-sector expertise or advisory work, or direct contact with school
   decision-makers shown in the text.
-- High for recruiters or hiring partners who say they can supply people for K-12
-  school-partnership roles, because they sit close to school decision-makers.
-- 3-5: relevant sector involvement without evidence of influence.
+- 5-6: recruiters or hiring partners who say they can supply K-12 school-partnership.A recruiter who shows direct contact with named school leaders scores by the 6-7 rule instead.
+- 3-4: relevant sector involvement without evidence of influence.
 - 1-2: explicitly says they are looking for a job.
 - null: no professional signal in the input, for example "interested, DM sent".
   Do not score from such a comment alone. Reason: "insufficient evidence".
