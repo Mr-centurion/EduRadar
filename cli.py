@@ -44,6 +44,8 @@ def run_pipeline(
     stage: str | None = None,
     llm_client: Any = None,
     delay_seconds: float | None = None,
+    labelled_first: bool = False,
+    labels_key_path: str | None = None,
 ) -> dict:
     """Execute one stage or the full EduRadar pipeline; print counts only."""
     cache_dir = Path(from_cache)
@@ -127,6 +129,18 @@ def run_pipeline(
             print(f"Aborting: {len(commenters)} commenters exceeds 30-commenter cap.", file=sys.stderr)
             sys.exit(1)
 
+        ordered_commenters = commenters
+        if labelled_first:
+            key_file = Path(labels_key_path) if labels_key_path else (cache_dir / "labels_key.json")
+            if not key_file.exists():
+                print(f"Error: labels key file not found: {key_file}", file=sys.stderr)
+                sys.exit(1)
+            label_urls = set(json.loads(key_file.read_text(encoding="utf-8")).values())
+            ordered_commenters = (
+                [c for c in commenters if c["profile_url"] in label_urls]
+                + [c for c in commenters if c["profile_url"] not in label_urls]
+            )
+
         if llm_client is not None:
             client = llm_client
         elif live:
@@ -143,7 +157,7 @@ def run_pipeline(
             client = _CacheOnlyClient()
 
         rankings = rank_commenters(
-            commenters,
+            ordered_commenters,
             client,
             rubric_path=rubric_path,
             cache_path=cache_path,
@@ -156,6 +170,10 @@ def run_pipeline(
             done = sum(1 for r in rankings if not r.get("rate_limited"))
             print(json.dumps({"stage": "rank", "rate_limited": True, "done": done, "remaining": len(commenters) - done}))
             sys.exit(2)
+
+        if labelled_first:
+            by_url = {r["profile_url"]: r for r in rankings}
+            rankings = [by_url[c["profile_url"]] for c in commenters if c["profile_url"] in by_url]
 
         ranked_file = cache_dir / "ranked.json"
         ranked_file.parent.mkdir(parents=True, exist_ok=True)
@@ -190,6 +208,7 @@ def main() -> None:
     parser.add_argument("--comments-file", help="Explicit comments JSON file (required in cache mode).")
     parser.add_argument("--out", default="out", help="Output directory (default: out).")
     parser.add_argument("--stage", choices=STAGES, help="Run a single pipeline stage.")
+    parser.add_argument("--labelled-first", action="store_true", help="Rank labelled commenters first.")
     args = parser.parse_args()
 
     run_pipeline(
@@ -199,6 +218,7 @@ def main() -> None:
         comments_file=args.comments_file,
         out_dir=args.out,
         stage=args.stage,
+        labelled_first=args.labelled_first,
     )
 
 

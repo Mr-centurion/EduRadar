@@ -36,6 +36,8 @@ def run_ranking(
     output_path: str = "raw/ranked.json",
     client: Any = None,
     delay_seconds: float | None = None,
+    labelled_first: bool = False,
+    labels_key_path: str = "raw/labels_key.json",
 ) -> dict:
     """Validate guards, rank commenters, write raw/ranked.json, and print counts only."""
     if not live:
@@ -55,9 +57,21 @@ def run_ranking(
     if len(commenters) > 30:
         raise RuntimeError(f"Aborting before API calls: {len(commenters)} commenters exceeds cap of 30.")
 
+    ordered_commenters = commenters
+    if labelled_first:
+        key_file = Path(labels_key_path)
+        if not key_file.exists():
+            print(f"Error: labels key file not found: {labels_key_path}", file=sys.stderr)
+            sys.exit(1)
+        label_urls = set(json.loads(key_file.read_text(encoding="utf-8")).values())
+        ordered_commenters = (
+            [c for c in commenters if c["profile_url"] in label_urls]
+            + [c for c in commenters if c["profile_url"] not in label_urls]
+        )
+
     active_client = _CountingClient(client if client is not None else LLMClient())
     ranked_rows = rank_commenters(
-        commenters,
+        ordered_commenters,
         active_client,
         rubric_path=rubric_path,
         cache_path=cache_path,
@@ -73,6 +87,10 @@ def run_ranking(
         remaining_count = len(commenters) - done_count
         print(json.dumps({"rate_limited": True, "done": done_count, "remaining": remaining_count}))
         sys.exit(2)
+
+    if labelled_first:
+        by_url = {r["profile_url"]: r for r in ranked_rows}
+        ranked_rows = [by_url[c["profile_url"]] for c in commenters if c["profile_url"] in by_url]
 
     out_file = Path(output_path)
     out_file.parent.mkdir(parents=True, exist_ok=True)
@@ -115,8 +133,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Rank commenters using LLMClient and rubric.md.")
     parser.add_argument("--live", action="store_true", help="Required to execute ranking.")
     parser.add_argument("--comments-file", required=True, help="Explicit comments JSON file (e.g. raw/raw_comments_2.json).")
+    parser.add_argument("--labelled-first", action="store_true", help="Rank labelled commenters first before remaining commenters.")
     args = parser.parse_args()
-    run_ranking(live=args.live, comments_path=args.comments_file)
+    run_ranking(live=args.live, comments_path=args.comments_file, labelled_first=args.labelled_first)
 
 
 if __name__ == "__main__":

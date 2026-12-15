@@ -289,6 +289,151 @@ def test_cli_requires_comments_file() -> None:
     assert "--comments-file" in r.stderr
 
 
+def test_labelled_first_ordering_cache_and_429_resume() -> None:
+    class OrderRecordingClient:
+        is_live = True
+        model_name = "mock-gemini"
+
+        def __init__(self, fail_on_call: int | None = None) -> None:
+            self.seen_headlines: list[str] = []
+            self.fail_on_call = fail_on_call
+
+        def complete(self, prompt: str) -> str:
+            if self.fail_on_call is not None and len(self.seen_headlines) + 1 == self.fail_on_call:
+                raise RuntimeError("LLM API call failed (ClientError, code=429, status=RESOURCE_EXHAUSTED)")
+            for line in prompt.splitlines():
+                if '"headline":' in line:
+                    self.seen_headlines.append(line.strip())
+                    break
+            return json.dumps({
+                "score": 4,
+                "category": "other",
+                "indicators": [],
+                "evidence": [],
+                "reason": "Test.",
+                "confidence": "low",
+            })
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        selected = [{"post_id": "p1", "post_url": "https://www.linkedin.com/posts/p1", "snippet": "S", "author_profile_url": "https://www.linkedin.com/in/author"}]
+        raw_comments = [
+            {"id": "c0", "postId": "p1", "commentary": "A", "actor": {"name": "U0", "linkedinUrl": "https://www.linkedin.com/in/u0", "headline": "H0_unlabelled"}},
+            {"id": "c1", "postId": "p1", "commentary": "B", "actor": {"name": "U1", "linkedinUrl": "https://www.linkedin.com/in/u1", "headline": "H1_labelled"}},
+            {"id": "c2", "postId": "p1", "commentary": "C", "actor": {"name": "U2", "linkedinUrl": "https://www.linkedin.com/in/u2", "headline": "H2_unlabelled"}},
+            {"id": "c3", "postId": "p1", "commentary": "D", "actor": {"name": "U3", "linkedinUrl": "https://www.linkedin.com/in/u3", "headline": "H3_labelled"}},
+        ]
+        sel_f = tmp / "selected.json"
+        com_f = tmp / "comments.json"
+        rub_f = tmp / "rubric.md"
+        key_f = tmp / "labels_key.json"
+        sel_f.write_text(json.dumps(selected), encoding="utf-8")
+        com_f.write_text(json.dumps(raw_comments), encoding="utf-8")
+        rub_f.write_text("# AUTHOR: Test\nRubric\n", encoding="utf-8")
+        key_f.write_text(json.dumps({
+            "L01": "https://www.linkedin.com/in/u1",
+            "L02": "https://www.linkedin.com/in/u3",
+        }), encoding="utf-8")
+
+        # (d) missing labels_key.json exits non-zero
+        try:
+            run_ranking(
+                live=True,
+                comments_path=str(com_f),
+                selected_path=str(sel_f),
+                rubric_path=str(rub_f),
+                cache_path=str(tmp / "c_miss.json"),
+                output_path=str(tmp / "r_miss.json"),
+                client=OrderRecordingClient(),
+                delay_seconds=0,
+                labelled_first=True,
+                labels_key_path=str(tmp / "nonexistent_key.json"),
+            )
+            raise AssertionError("Expected SystemExit(1) for missing labels_key.json")
+        except SystemExit as exc:
+            assert exc.code == 1
+
+        # (a) with --labelled-first, uncached labelled commenters called first
+        c_first = OrderRecordingClient()
+        cache_a = tmp / "cache_a.json"
+        out_a = tmp / "ranked_a.json"
+        run_ranking(
+            live=True,
+            comments_path=str(com_f),
+            selected_path=str(sel_f),
+            rubric_path=str(rub_f),
+            cache_path=str(cache_a),
+            output_path=str(out_a),
+            client=c_first,
+            delay_seconds=0,
+            labelled_first=True,
+            labels_key_path=str(key_f),
+        )
+        assert c_first.seen_headlines == [
+            '"headline": "H1_labelled",',
+            '"headline": "H3_labelled",',
+            '"headline": "H0_unlabelled",',
+            '"headline": "H2_unlabelled",',
+        ]
+
+        # (b) & (c) without --labelled-first: same cache keys (0 calls!) and identical ranked.json order
+        c_second = OrderRecordingClient()
+        out_b = tmp / "ranked_b.json"
+        sum_b = run_ranking(
+            live=True,
+            comments_path=str(com_f),
+            selected_path=str(sel_f),
+            rubric_path=str(rub_f),
+            cache_path=str(cache_a),
+            output_path=str(out_b),
+            client=c_second,
+            delay_seconds=0,
+            labelled_first=False,
+        )
+        assert c_second.seen_headlines == []
+        assert sum_b["cache_hits"] == 4
+        rows_a = json.loads(out_a.read_text(encoding="utf-8"))
+        rows_b = json.loads(out_b.read_text(encoding="utf-8"))
+        assert [r["profile_url"] for r in rows_a] == [r["profile_url"] for r in rows_b]
+
+        # (e) 429 mid-run exits with code 2 and rerun resumes
+        cache_429 = tmp / "cache_429.json"
+        out_429 = tmp / "ranked_429.json"
+        c_429 = OrderRecordingClient(fail_on_call=3)
+        try:
+            run_ranking(
+                live=True,
+                comments_path=str(com_f),
+                selected_path=str(sel_f),
+                rubric_path=str(rub_f),
+                cache_path=str(cache_429),
+                output_path=str(out_429),
+                client=c_429,
+                delay_seconds=0,
+                labelled_first=True,
+                labels_key_path=str(key_f),
+            )
+            raise AssertionError("Expected SystemExit(2)")
+        except SystemExit as exc:
+            assert exc.code == 2
+
+        c_resume = OrderRecordingClient()
+        sum_res = run_ranking(
+            live=True,
+            comments_path=str(com_f),
+            selected_path=str(sel_f),
+            rubric_path=str(rub_f),
+            cache_path=str(cache_429),
+            output_path=str(out_429),
+            client=c_resume,
+            delay_seconds=0,
+            labelled_first=True,
+            labels_key_path=str(key_f),
+        )
+        assert sum_res["api_calls"] == 2
+        assert sum_res["cache_hits"] == 2
+
+
 if __name__ == "__main__":
     test_refuses_without_live()
     print("PASS: test_refuses_without_live")
@@ -306,3 +451,5 @@ if __name__ == "__main__":
     print("PASS: test_llm_client_429_propagates_to_exit_code_2")
     test_cli_requires_comments_file()
     print("PASS: test_cli_requires_comments_file")
+    test_labelled_first_ordering_cache_and_429_resume()
+    print("PASS: test_labelled_first_ordering_cache_and_429_resume")
