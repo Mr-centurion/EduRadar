@@ -23,7 +23,7 @@ Two third-party Apify actors were used:
 The full scoring rubric (`ranker/rubric.md`) is reproduced verbatim in Appendix A.
 
 ## 5. Evaluation (`n = 15`)
-Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_label_sheet.py`, blind CSV without names or URLs) and compared against `raw/ranked.json` using `agreement.py`. Because `n = 15`, all agreement metrics are rough. Top-5 overlap ties at 5th place are broken deterministically by `label_id` (arbitrary).
+Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_label_sheet.py`, blind CSV without names or URLs) and compared against `raw/ranked.json` using `agreement.py`. Because `n = 15`, all agreement metrics are rough. Top-5 overlap ties at 5th place are broken deterministically by `label_id` (arbitrary); ties in the HTML viewer (`make_viewer.py`) when `score` and `confidence` match are broken alphabetically by `commenter_name` (arbitrary).
 
 - Labelling timing: `[FILL: I labelled BEFORE / AFTER opening ranked.json]`
 - Counts: `[FILL: total, human_scored, human_blank, model_null, both_scored]`

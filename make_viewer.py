@@ -472,6 +472,8 @@ void main(){
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
         gl.enableVertexAttribArray(0);
         gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        let rafId = 0;
         const draw = (t) => {
           canvas.width = canvas.clientWidth || 1;
           canvas.height = canvas.clientHeight || 1;
@@ -481,7 +483,18 @@ void main(){
           gl.uniform1f(gl.getUniformLocation(prog, "uTime"), t * 0.001);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
         };
+        const tick = (t) => {
+          rafId = 0;
+          if (document.hidden || reduceMotion) return;
+          draw(t);
+          rafId = requestAnimationFrame(tick);
+        };
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden && rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+          else if (!document.hidden && !reduceMotion && !rafId) { rafId = requestAnimationFrame(tick); }
+        });
         draw(0);
+        if (!reduceMotion && !document.hidden) rafId = requestAnimationFrame(tick);
       }
     })();
   </script>
