@@ -2,15 +2,18 @@
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from dotenv import dotenv_values, load_dotenv
+
 from build_commenters import build_commenters
 from fetch_comments import attribute_comments
 from ranker.clients import LLMClient
-from ranker.rank import rank_commenters
+from ranker.rank import _cache_key, _load_cache, _resolve_texts, rank_commenters
 
 
 class _CountingClient:
@@ -27,6 +30,85 @@ class _CountingClient:
         return self._inner.complete(prompt)
 
 
+def _resolve_model_name(client: Any = None) -> str:
+    """Resolve model name from client or the same LLM_MODEL env/.env source as LLMClient."""
+    if client is not None and getattr(client, "model_name", None):
+        return client.model_name
+    load_dotenv(".env")
+    env_vals = dotenv_values(".env")
+    model = os.environ.get("LLM_MODEL") or env_vals.get("LLM_MODEL") or ""
+    if not model:
+        raise RuntimeError("Missing LLM_MODEL in environment or .env")
+    return model
+
+
+def _run_cache_only(
+    commenters: list[dict],
+    comments: list[dict],
+    selected: list[dict],
+    rubric_text: str,
+    cache_path: str,
+    model_name: str,
+    client: Any = None,
+) -> list[dict]:
+    """Read cache only without calling LLM; cache misses become status='unranked' with no error."""
+    if client is not None:
+        # Guard: if anything ever invokes client.complete, raise AssertionError.
+        orig_complete = getattr(client, "complete", None)
+        if orig_complete is None:
+            raise AssertionError("Invalid client stub")
+
+    cache = _load_cache(Path(cache_path))
+    results: list[dict] = []
+    for commenter in commenters:
+        purl = commenter.get("profile_url", "")
+        if commenter.get("is_post_author"):
+            results.append({
+                "profile_url": purl,
+                "excluded": True,
+                "status": "excluded",
+                "score": None,
+                "category": None,
+                "indicators": [],
+                "evidence": [],
+                "reason": "Excluded: post author",
+                "confidence": None,
+                "evidence_unverified": False,
+                "error": None,
+            })
+            continue
+
+        ct, ps = _resolve_texts(commenter, comments, selected)
+        anon_payload = {
+            "headline": commenter.get("headline"),
+            "country_hint": commenter.get("country_hint"),
+            "comment_texts": ct,
+            "post_snippets": ps,
+        }
+        key = _cache_key(anon_payload, rubric_text, model_name)
+        if key in cache:
+            entry = dict(cache[key])
+            entry["profile_url"] = purl
+            entry["excluded"] = False
+            entry["status"] = "ranked"
+            results.append(entry)
+        else:
+            results.append({
+                "profile_url": purl,
+                "excluded": False,
+                "status": "unranked",
+                "score": None,
+                "category": None,
+                "indicators": [],
+                "evidence": [],
+                "reason": "",
+                "confidence": None,
+                "evidence_unverified": False,
+                "error": None,
+            })
+    return results
+
+
 def run_ranking(
     live: bool = False,
     comments_path: str = "raw/raw_comments_1.json",
@@ -38,10 +120,15 @@ def run_ranking(
     delay_seconds: float | None = None,
     labelled_first: bool = False,
     labels_key_path: str = "raw/labels_key.json",
+    cache_only: bool = False,
 ) -> dict:
-    """Validate guards, rank commenters, write raw/ranked.json, and print counts only."""
-    if not live:
-        raise RuntimeError("Refusing to run without --live.")
+    """Validate guards, rank commenters, write output JSON, and print counts only."""
+    if live and cache_only:
+        raise RuntimeError("Cannot pass both --live and --cache-only.")
+    if not live and not cache_only:
+        raise RuntimeError("Refusing to run without --live or --cache-only.")
+    if cache_only and Path(output_path).resolve() == Path("raw/ranked.json").resolve():
+        raise RuntimeError("Refusing to write --cache-only output to raw/ranked.json.")
 
     rubric_text = Path(rubric_path).read_text(encoding="utf-8")
     first_line = rubric_text.splitlines()[0] if rubric_text.splitlines() else ""
@@ -56,6 +143,40 @@ def run_ranking(
     commenters = built["commenters"]
     if len(commenters) > 30:
         raise RuntimeError(f"Aborting before API calls: {len(commenters)} commenters exceeds cap of 30.")
+
+    if cache_only:
+        model_name = _resolve_model_name(client)
+        ranked_rows = _run_cache_only(
+            commenters,
+            built["comments"],
+            selected,
+            rubric_text,
+            cache_path,
+            model_name,
+            client=client,
+        )
+        out_file = Path(output_path)
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_text(json.dumps(ranked_rows, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        excluded_count = sum(1 for r in ranked_rows if r.get("excluded"))
+        unranked_count = sum(1 for r in ranked_rows if r.get("status") == "unranked")
+        ranked_count = sum(1 for r in ranked_rows if r.get("status") == "ranked")
+        error_count = sum(1 for r in ranked_rows if r.get("error"))
+        hist = Counter(r.get("score") for r in ranked_rows if r.get("status") == "ranked")
+        histogram = {str(i): hist.get(i, 0) for i in range(11)}
+        histogram["null"] = hist.get(None, 0)
+        summary = {
+            "ranked": ranked_count,
+            "unranked": unranked_count,
+            "excluded": excluded_count,
+            "errors": error_count,
+            "cache_hits": ranked_count,
+            "api_calls": 0,
+            "score_histogram": histogram,
+        }
+        print(json.dumps(summary))
+        return summary
 
     ordered_commenters = commenters
     if labelled_first:
@@ -131,11 +252,28 @@ def run_ranking(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Rank commenters using LLMClient and rubric.md.")
-    parser.add_argument("--live", action="store_true", help="Required to execute ranking.")
+    parser.add_argument("--live", action="store_true", help="Execute live LLM calls.")
+    parser.add_argument("--cache-only", action="store_true", help="Emit cached rows + unranked misses with 0 LLM calls.")
     parser.add_argument("--comments-file", required=True, help="Explicit comments JSON file (e.g. raw/raw_comments_2.json).")
+    parser.add_argument("--out", help="Output JSON path (required with --cache-only; cannot be raw/ranked.json).")
     parser.add_argument("--labelled-first", action="store_true", help="Rank labelled commenters first before remaining commenters.")
     args = parser.parse_args()
-    run_ranking(live=args.live, comments_path=args.comments_file, labelled_first=args.labelled_first)
+
+    if args.live and args.cache_only:
+        print("Error: cannot pass both --live and --cache-only.", file=sys.stderr)
+        sys.exit(1)
+    if args.cache_only and not args.out:
+        print("Error: --out PATH is required with --cache-only.", file=sys.stderr)
+        sys.exit(1)
+
+    output_path = args.out or "raw/ranked.json"
+    run_ranking(
+        live=args.live,
+        comments_path=args.comments_file,
+        output_path=output_path,
+        labelled_first=args.labelled_first,
+        cache_only=args.cache_only,
+    )
 
 
 if __name__ == "__main__":

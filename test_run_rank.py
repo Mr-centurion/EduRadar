@@ -434,6 +434,100 @@ def test_labelled_first_ordering_cache_and_429_resume() -> None:
         assert sum_res["cache_hits"] == 2
 
 
+def test_cache_only_mode_keys_partial_hits_and_guards() -> None:
+    class ForbidCallClient:
+        is_live = False
+        model_name = "shared-model-name"
+
+        def complete(self, _prompt: str) -> str:
+            raise AssertionError("LLM client must never be called in --cache-only mode")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        selected = [{"post_id": "p1", "post_url": "https://www.linkedin.com/posts/p1", "snippet": "S", "author_profile_url": "https://www.linkedin.com/in/author"}]
+        raw_comments = [
+            {"id": "c0", "postId": "p1", "commentary": "A", "actor": {"name": "U0", "linkedinUrl": "https://www.linkedin.com/in/u0", "headline": "H0"}},
+            {"id": "c1", "postId": "p1", "commentary": "B", "actor": {"name": "U1", "linkedinUrl": "https://www.linkedin.com/in/u1", "headline": "H1"}},
+        ]
+        sel_f = tmp / "selected.json"
+        com_f = tmp / "comments.json"
+        rub_f = tmp / "rubric.md"
+        cache_f = tmp / "cache.json"
+        sel_f.write_text(json.dumps(selected), encoding="utf-8")
+        com_f.write_text(json.dumps(raw_comments), encoding="utf-8")
+        rub_f.write_text("# AUTHOR: Test\nRubric\n", encoding="utf-8")
+
+        # Populate cache via live path for U0 only
+        class OneShotLive:
+            is_live = True
+            model_name = "shared-model-name"
+
+            def complete(self, _prompt: str) -> str:
+                return json.dumps({
+                    "score": 6,
+                    "category": "education_consultant",
+                    "indicators": [],
+                    "evidence": [],
+                    "reason": "Consultant.",
+                    "confidence": "medium",
+                })
+
+        # Seed cache for first commenter only
+        from ranker.rank import _cache_key
+        key_u0 = _cache_key(
+            {"headline": "H0", "country_hint": None, "comment_texts": ["A"], "post_snippets": ["S"]},
+            "# AUTHOR: Test\nRubric\n",
+            "shared-model-name",
+        )
+        cache_f.write_text(json.dumps({key_u0: {
+            "score": 6, "category": "education_consultant", "indicators": [],
+            "evidence": [], "reason": "Consultant.", "confidence": "medium",
+            "evidence_unverified": False, "error": None,
+        }}), encoding="utf-8")
+
+        out_partial = tmp / "partial.json"
+        summary = run_ranking(
+            live=False,
+            cache_only=True,
+            comments_path=str(com_f),
+            selected_path=str(sel_f),
+            rubric_path=str(rub_f),
+            cache_path=str(cache_f),
+            output_path=str(out_partial),
+            client=ForbidCallClient(),
+        )
+        assert summary["ranked"] == 1
+        assert summary["unranked"] == 1
+        assert summary["errors"] == 0
+        assert summary["api_calls"] == 0
+        rows = json.loads(out_partial.read_text(encoding="utf-8"))
+        assert rows[0]["status"] == "ranked" and rows[0]["score"] == 6
+        assert rows[1]["status"] == "unranked" and rows[1]["score"] is None and rows[1]["error"] is None
+
+        # Guard: cannot pass both --live and --cache-only
+        try:
+            run_ranking(live=True, cache_only=True, output_path=str(out_partial))
+            raise AssertionError("Expected RuntimeError for --live + --cache-only")
+        except RuntimeError:
+            pass
+
+        # Guard: cannot write --cache-only to raw/ranked.json
+        try:
+            run_ranking(live=False, cache_only=True, output_path="raw/ranked.json")
+            raise AssertionError("Expected RuntimeError for writing to raw/ranked.json")
+        except RuntimeError:
+            pass
+
+        # Guard: CLI --cache-only requires --out
+        r = subprocess.run(
+            [sys.executable, "run_rank.py", "--cache-only", "--comments-file", str(com_f)],
+            capture_output=True,
+            text=True,
+        )
+        assert r.returncode != 0
+        assert "--out" in r.stderr
+
+
 if __name__ == "__main__":
     test_refuses_without_live()
     print("PASS: test_refuses_without_live")
@@ -453,3 +547,5 @@ if __name__ == "__main__":
     print("PASS: test_cli_requires_comments_file")
     test_labelled_first_ordering_cache_and_429_resume()
     print("PASS: test_labelled_first_ordering_cache_and_429_resume")
+    test_cache_only_mode_keys_partial_hits_and_guards()
+    print("PASS: test_cache_only_mode_keys_partial_hits_and_guards")
