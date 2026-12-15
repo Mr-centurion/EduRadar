@@ -16,9 +16,12 @@ def summarize_ranked(
     errors = sum(1 for r in rows if r.get("error"))
     non_excluded = [r for r in rows if not r.get("excluded")]
     null_scores = sum(1 for r in non_excluded if r.get("score") is None)
-    unranked_total = sum(1 for r in non_excluded if r.get("score") is None and r.get("error"))
+    unranked_total = sum(
+        1 for r in non_excluded
+        if r.get("status") == "unranked" or (r.get("score") is None and r.get("error"))
+    )
 
-    hist = Counter(r.get("score") for r in non_excluded)
+    hist = Counter(r.get("score") for r in non_excluded if r.get("status") != "unranked")
     score_histogram = {str(i): hist.get(i, 0) for i in range(11)}
     score_histogram["null"] = hist.get(None, 0)
 
@@ -38,7 +41,7 @@ def summarize_ranked(
         labelled_unranked = 0
         for url in key_map.values():
             r = by_url.get(url)
-            if r is not None and not r.get("error"):
+            if r is not None and r.get("status") != "unranked" and not r.get("error"):
                 labelled_ranked += 1
             else:
                 labelled_unranked += 1
