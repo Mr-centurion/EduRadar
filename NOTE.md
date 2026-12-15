@@ -12,7 +12,7 @@ Two third-party Apify actors were used:
 1. **Post search**: `harvestapi/linkedin-post-search` (`phrase="K12 B2B Sales"`, `postedLimit="month"`, `sortBy="date"`, `maxPosts=20`). Because `sortBy` was ignored upstream, `clean.py` re-sorts by `postedAt.timestamp` descending, deduplicates identical normalized text keeping the copy with the most comments, filters `comments >= 2`, and keeps one post per author. Five posts were manually selected into `selected_posts.json` (total `30` displayed comments).
 2. **Comments**: `jobscrawler/linkedin-post-comments` on the 5 selected post URLs (`maxItems=0`, `$0.50` cap). Note: the actor page shows **1 total user and no ratings** (unproven provider).
    - **Run 1 (`raw_comments_1.json`)**: `scrapeReplies` off, short profile mode (`actor.position` returned `"Professional on LinkedIn"` on all rows). Captured `25/30` (`83.3%`): `5/6`, `3/6`, `7/8`, `8/8`, `2/2` (`25` unique commenters).
-   - **Run 2 (`raw_comments_2.json`)**: `scrapeReplies` on, `profileScraperMode` `main`, `maxItems=0`. Captured `28` top-level comments + `2` nested replies = `30/30` displayed (`6/6`, `4/6`, `8/8`, `8/8`, `2/2` top-level; `29` unique commenters, `29/29` real headlines). Because multiple settings changed together, the effect of each is not isolated; notably, run 1 missed 3 top-level comments (`1` on post 1, `1` on post 2, `1` on post 3) that run 2 returned.
+   - **Run 2 (`raw_comments_2.json`)**: `scrapeReplies` on, `profileScraperMode` `main`, `maxItems=0`. Captured `28` top-level comments + `2` nested replies = `30/30` displayed (`6/6`, `4/6`, `8/8`, `8/8`, `2/2` top-level; `29` unique commenters, `29/29` real headlines). Because multiple settings changed together, the effect of each is not isolated; notably, run 1 missed 3 top-level comments that run 2 returned.
 
 ## 3. AI/ML Method
 - **Model & client**: Gemini via `google-genai` (`LLMClient` in `ranker/clients.py`, `temperature=0`, `response_mime_type="application/json"`). Transient HTTP `500`/`503` errors retry up to 2 times (`2s`, `4s`); `400`/`401`/`429` do not retry. On `429`, `ranker/rank.py` stops cleanly and `cli.py` / `run_rank.py` exit with code `2` so reruns resume from cache.
@@ -47,9 +47,10 @@ Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_la
 - **Manual post selection**: The 5 target posts were selected manually (`selected_posts.json`).
 - **No cross-post commenters in real data**: Cross-post deduplication is verified on synthetic tests only (`0` cross-post commenters in real runs).
 - **Small evaluation sample**: Agreement is measured on `n = 15` hand-labelled commenters.
+- **Overlapping score bands**: Score bands overlap at 6 (6-7 and 5-6); recruiter scores of 5 and 6 are not cleanly distinguishable from the 6-7 band. The hand labels share the same ambiguity.
 
 ## Author's defence
-[FILL: my two sentences]
+A recruiter is paid by the employer and controls a pool of candidates, so they are close to a school's hiring, not its buying. They score 5-6 rather than 8-10 because they don't decide what the school buys, and rather than 3-4 because they have indirect access to decision-makers.
 
 ---
 
