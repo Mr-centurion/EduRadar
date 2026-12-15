@@ -1,5 +1,6 @@
 """Compute human-vs-model agreement metrics from blind labels and ranked.json."""
 
+import argparse
 import csv
 import json
 import math
@@ -72,10 +73,14 @@ def compute_agreement(
     if missing_ranked:
         raise ValueError(f"Stopped: {missing_ranked} profile_url(s) from key missing from ranked.json.")
 
+    n_labelled = len(sheet_rows)
     paired_all = []
     for r in sheet_rows:
         lid = r["label_id"]
         model_row = ranked_by_url[key_map[lid]]
+        # Skip unranked or error rows so partial-cache runs compute only on ranked subset.
+        if model_row.get("error") or model_row.get("status") == "unranked":
+            continue
         h_score = _parse_score(r.get("your_score"))
         m_score = _parse_score(model_row.get("score"))
         h_cat = (r.get("your_category") or "").strip() or None
@@ -89,6 +94,7 @@ def compute_agreement(
             "m_cat": m_cat,
             "m_conf": m_conf,
         })
+    n_ranked = len(paired_all)
 
     human_scored = [p for p in paired_all if p["h_score"] is not None]
     human_blank = [p for p in paired_all if p["h_score"] is None]
@@ -156,7 +162,11 @@ def compute_agreement(
             "mad": (sum(grp) / len(grp)) if grp else None,
         }
 
-    lines = [
+    lines = []
+    if n_ranked < n_labelled:
+        lines.append(f"PARTIAL: {n_ranked} of {n_labelled}")
+    lines.extend([
+        f"Ranked subset: n_ranked={n_ranked}, n_labelled={n_labelled}",
         f"Counts: total={total}, human_scored={len(human_scored)}, "
         f"human_blank={len(human_blank)}, model_null={len(model_null)}, both_scored={len(both_scored)}",
         f"Four-way table: both_scored={len(both_scored)}, human_scored_model_null={len(human_scored_model_null)}, "
@@ -179,13 +189,15 @@ def compute_agreement(
         "Confusion (human -> model): " + ", ".join(
             f"{hc}->{mc}:{cnt}" for (hc, mc), cnt in sorted(confusion.items())
         ),
-    ]
+    ])
     report_text = "\n".join(lines) + "\n"
     print(report_text, end="")
     Path(report_path).parent.mkdir(parents=True, exist_ok=True)
     Path(report_path).write_text(report_text, encoding="utf-8")
 
     return {
+        "n_labelled": n_labelled,
+        "n_ranked": n_ranked,
         "total": total,
         "human_scored": len(human_scored),
         "human_blank": len(human_blank),
@@ -209,5 +221,20 @@ def compute_agreement(
     }
 
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Compute human-vs-model agreement metrics.")
+    parser.add_argument("--sheet", default="raw/labels_sheet.csv")
+    parser.add_argument("--key", default="raw/labels_key.json")
+    parser.add_argument("--ranked", default="raw/ranked.json")
+    parser.add_argument("--report", default="raw/agreement_report.txt")
+    args = parser.parse_args()
+    compute_agreement(
+        sheet_path=args.sheet,
+        key_path=args.key,
+        ranked_path=args.ranked,
+        report_path=args.report,
+    )
+
+
 if __name__ == "__main__":
-    compute_agreement()
+    main()

@@ -170,6 +170,38 @@ def test_four_way_table_and_top5_na_when_both_scored_is_3() -> None:
         assert "n too small (n=3)" in report_txt
 
 
+def test_partial_ranked_subset() -> None:
+    sheet_rows = [
+        {"label_id": "L01", "your_score": "8", "your_category": "school_leader"},
+        {"label_id": "L02", "your_score": "4", "your_category": "other"},
+        {"label_id": "L03", "your_score": "", "your_category": ""},
+        {"label_id": "L04", "your_score": "7", "your_category": "school_leader"},
+        {"label_id": "L05", "your_score": "5", "your_category": "other"},
+    ]
+    key_map = {f"L0{i}": f"https://www.linkedin.com/in/u{i}" for i in range(1, 6)}
+    ranked_rows = [
+        {"profile_url": "https://www.linkedin.com/in/u1", "score": 8, "category": "school_leader", "confidence": "high", "excluded": False, "status": "ranked"},
+        {"profile_url": "https://www.linkedin.com/in/u2", "score": 6, "category": "other", "confidence": "medium", "excluded": False, "status": "ranked"},
+        {"profile_url": "https://www.linkedin.com/in/u3", "score": None, "category": "unknown", "confidence": "low", "excluded": False, "status": "ranked"},
+        {"profile_url": "https://www.linkedin.com/in/u4", "score": None, "category": None, "confidence": None, "excluded": False, "status": "unranked", "error": None},
+        {"profile_url": "https://www.linkedin.com/in/u5", "score": None, "category": None, "confidence": "low", "excluded": False, "error": "429 RESOURCE_EXHAUSTED"},
+    ]
+    with tempfile.TemporaryDirectory() as tmpdir:
+        s, k, r, rep = _write_fixture(Path(tmpdir), sheet_rows, key_map, ranked_rows)
+        res = compute_agreement(s, k, r, rep)
+        assert res["n_labelled"] == 5
+        assert res["n_ranked"] == 3
+        assert res["both_scored"] == 2
+        assert res["both_null"] == 1
+        assert math.isclose(res["null_handling_agreement"], 1.0, abs_tol=1e-9)
+        assert math.isclose(res["mad"], 1.0, abs_tol=1e-9)
+        assert math.isclose(res["within_2"], 1.0, abs_tol=1e-9)
+        assert res["top5_overlap"] is None
+        report_txt = Path(rep).read_text(encoding="utf-8")
+        assert "PARTIAL: 3 of 5" in report_txt
+        assert "n_ranked=3, n_labelled=5" in report_txt
+
+
 if __name__ == "__main__":
     test_spearman_with_tie_within2_top5_and_false_high()
     print("PASS: test_spearman_with_tie_within2_top5_and_false_high")
@@ -181,3 +213,5 @@ if __name__ == "__main__":
     print("PASS: test_spearman_no_ties_extremes_and_four_element_tie")
     test_four_way_table_and_top5_na_when_both_scored_is_3()
     print("PASS: test_four_way_table_and_top5_na_when_both_scored_is_3")
+    test_partial_ranked_subset()
+    print("PASS: test_partial_ranked_subset")
