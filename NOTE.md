@@ -16,7 +16,7 @@ Two third-party Apify actors were used:
 
 ## 3. AI/ML Method
 - **Model & client**: Gemini via `google-genai` (`LLMClient` in `ranker/clients.py`, `temperature=0`, `response_mime_type="application/json"`). Transient HTTP `500`/`503` errors retry up to 2 times (`2s`, `4s`); `400`/`401`/`429` do not retry. On `429`, `ranker/rank.py` stops cleanly and `cli.py` / `run_rank.py` exit with code `2` so reruns resume from cache.
-- **Anonymization & validation**: `ranker/prompt.py` strips `name` and `profile_url`, sending only a sequential `id` (`c001...`), `headline`, `country_hint`, `comment_texts`, and `post_snippets`. Output must be valid JSON with `score` (`0-10` or `null`), `confidence` (`low|medium|high`), and `category` matching the 10-value enum (`VALID_CATEGORIES`). Invalid JSON/schema retries once before recording an error.
+- **Anonymization & validation**: `ranker/prompt.py` strips the `name` and `profile_url` fields before the LLM sees input (sending only a sequential `id` `c001...`, `headline`, `country_hint`, `comment_texts`, and `post_snippets`); names, handles, and links that appear inside free-text headlines or comments are not redacted. Output must be valid JSON with `score` (`0-10` or `null`), `confidence` (`low|medium|high`), and `category` matching the 10-value enum (`VALID_CATEGORIES`). Invalid JSON/schema retries once before recording an error.
 - **Evidence & caching**: Every `evidence` quote must be a verbatim substring of the model input (otherwise dropped and flagged `evidence_unverified=True`). Insufficient-evidence comments (e.g. `"interested, DM sent"` with no headline) receive `score=null`. `rank_cache.json` keys on SHA-256 of `(anonymized input + rubric.md text + prompt template hash + category enum + model_name)` and writes each successful row immediately. Inter-call pacing defaults to `8s` (`LLM_CALL_DELAY_SECONDS`), skipped on cache hits.
 
 ## 4. Ranking Logic
@@ -41,13 +41,14 @@ Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_la
 - **Run-to-run variation**: Comment capture varied (`25/30` vs `28+2/30`) with multiple settings changed simultaneously.
 - **Hiring-post bias**: Phrase search (`"K12 B2B Sales"`) surfaces hiring posts, skewing commenters toward job seekers and recruiters.
 - **Short text / low evidence**: Brief comments (`"interested, DM sent"`) provide insufficient signal for scoring without profile headlines.
-- **LLM privacy & terms**: The LLM sees commenter text with names/URLs removed; free-tier Gemini terms may allow product-improvement use `[FILL: confirmed / not confirmed]`.
+- **LLM privacy & terms**: The `name` and `profile_url` fields are stripped before the LLM sees input; names, handles, and links that appear inside free-text headlines or comments are not redacted. Free-tier Gemini terms may allow product-improvement use `[FILL: confirmed / not confirmed]`.
 - **Weak `country_hint`**: Derived solely from LinkedIn profile URL subdomain (`www` → `None`); never used for scoring.
 - **Upstream name encoding**: Upstream scraper returned encoding artifacts (e.g. `ă` for `ã`); `fix_mojibake` repairs Latin-1/UTF-8 mismatches only.
 - **Manual post selection**: The 5 target posts were selected manually (`selected_posts.json`).
 - **No cross-post commenters in real data**: Cross-post deduplication is verified on synthetic tests only (`0` cross-post commenters in real runs).
 - **Small evaluation sample**: Agreement is measured on `n = 15` hand-labelled commenters.
 - **Overlapping score bands**: Score bands overlap at 6 (6-7 and 5-6); recruiter scores of 5 and 6 are not cleanly distinguishable from the 6-7 band. The hand labels share the same ambiguity.
+- **Upper-band coverage**: The evaluation sample may contain no scores above 5, so the upper bands are barely tested `[FILL: confirm after labels]`.
 
 ## Author's defence
 A recruiter is paid by the employer and controls a pool of candidates, so they are close to a school's hiring, not its buying. They score 5-6 rather than 8-10 because they don't decide what the school buys, and rather than 3-4 because they have indirect access to decision-makers.

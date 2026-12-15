@@ -90,7 +90,7 @@ python3 test_cli.py
 ## Data handling
 - `raw/`, `out/`, and `.env` are gitignored so personal data and secrets are never committed.
 - Processed personal data: public LinkedIn post URLs, commenter display names, profile URLs, headlines/positions, and comment text. Avatar/picture URLs and reaction lists are dropped.
-- Before sending any record to the LLM, `ranker/prompt.py` strips `name` and `profile_url`, sending only a sequential `id` (`c001...`), `headline`, `country_hint`, `comment_texts`, and `post_snippets`.
+- The `name` and `profile_url` fields are stripped before the LLM sees input (`ranker/prompt.py` sends only a sequential `id`, `headline`, `country_hint`, `comment_texts`, and `post_snippets`); names, handles, and links that appear inside free-text headlines or comments are not redacted.
 
 ## Limitations
 - Third-party scraper provenance and incomplete comment capture (`25/30` in run 1, `28` top-level + `2` replies in run 2).
