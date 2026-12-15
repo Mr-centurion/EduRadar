@@ -157,6 +157,10 @@ def run_pipeline(
             print(json.dumps({"stage": "rank", "rate_limited": True, "done": done, "remaining": len(commenters) - done}))
             sys.exit(2)
 
+        ranked_file = cache_dir / "ranked.json"
+        ranked_file.parent.mkdir(parents=True, exist_ok=True)
+        ranked_file.write_text(json.dumps(rankings, indent=2, ensure_ascii=False), encoding="utf-8")
+
         print(json.dumps({
             "stage": "rank",
             "ranked": sum(1 for r in rankings if not r.get("excluded")),

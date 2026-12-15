@@ -114,8 +114,9 @@ def run_ranking(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Rank commenters using LLMClient and rubric.md.")
     parser.add_argument("--live", action="store_true", help="Required to execute ranking.")
+    parser.add_argument("--comments-file", required=True, help="Explicit comments JSON file (e.g. raw/raw_comments_2.json).")
     args = parser.parse_args()
-    run_ranking(live=args.live)
+    run_ranking(live=args.live, comments_path=args.comments_file)
 
 
 if __name__ == "__main__":

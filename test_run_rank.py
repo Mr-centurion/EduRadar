@@ -2,6 +2,8 @@
 
 import io
 import json
+import subprocess
+import sys
 import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -281,6 +283,12 @@ def test_llm_client_429_propagates_to_exit_code_2() -> None:
         assert json.loads(buf.getvalue().strip()) == {"rate_limited": True, "done": 0, "remaining": 1}
 
 
+def test_cli_requires_comments_file() -> None:
+    r = subprocess.run([sys.executable, "run_rank.py", "--live"], capture_output=True, text=True)
+    assert r.returncode != 0
+    assert "--comments-file" in r.stderr
+
+
 if __name__ == "__main__":
     test_refuses_without_live()
     print("PASS: test_refuses_without_live")
@@ -296,3 +304,5 @@ if __name__ == "__main__":
     print("PASS: test_429_stops_cleanly_with_exit_code_2_and_resumes")
     test_llm_client_429_propagates_to_exit_code_2()
     print("PASS: test_llm_client_429_propagates_to_exit_code_2")
+    test_cli_requires_comments_file()
+    print("PASS: test_cli_requires_comments_file")
