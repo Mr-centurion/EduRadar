@@ -2,7 +2,7 @@
 
 Offline-first pipeline for discovering, deduplicating, ranking, and exporting LinkedIn post commenters for EDXSO's K–12 school-network outreach.
 
-> **Status:** Live fetch path is `[FILL: verified / NOT verified, demo runs from cache]`.
+> **Status:** Live fetch path: NOT verified; the demo runs from cache.
 
 ## What it does
 1. **Fetch & clean posts** (`fetch_posts.py`, `clean.py`): Loads search results for a phrase (demo: `"K12 B2B Sales"`), re-sorts by `postedAt.timestamp` descending, deduplicates identical text (keeping the copy with the most comments), keeps posts with `>= 2` comments and one post per author, and applies manual post selection (`selected_posts.json`).
