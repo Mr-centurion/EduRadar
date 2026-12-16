@@ -63,9 +63,9 @@ cfile = cdir / "comments_demo.json"
 cfile.write_text(json.dumps(comments), encoding="utf-8")
 selected = clean_posts(posts)
 attributed, _ = attribute_comments(comments, selected)
-commenters, _ = build_commenters(attributed, selected)
+built = build_commenters(attributed, selected)
 rubric = Path("ranker/rubric.md").read_text(encoding="utf-8")
-c = commenters[0]
+c = built["commenters"][0]
 comment_texts, post_snippets = _resolve_texts(c, built["comments"], selected)
 key = _cache_key({
     "headline": c.get("headline"),
