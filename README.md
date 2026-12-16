@@ -5,7 +5,7 @@ Offline-first pipeline for discovering, deduplicating, ranking, and exporting Li
 > **Status:** Live fetch path: NOT verified; the demo runs from cache.
 
 ## Demo
-- Demo video (silent screen recording with on-screen captions): `[FILL: paste demo link here]`
+- Demo video (silent screen recording with on-screen captions): https://youtu.be/pFxaC4926M8
 - Written script: [DEMO.md](DEMO.md)
 - The demo uses synthetic fixtures only; no real commenter data is shown.
 
