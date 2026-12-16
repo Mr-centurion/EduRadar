@@ -28,7 +28,7 @@ PARTIAL RUN: 8 of 15 labelled commenters were ranked because the free-tier Gemin
 Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_label_sheet.py`, blind CSV without names or URLs) and compared against `out/ranked_partial.json` (gitignored, generated locally) using `agreement.py`. Top-5 overlap ties at 5th place are broken deterministically by `label_id` (arbitrary); ties in the HTML viewer (`make_viewer.py`) when `score` and `confidence` match are broken alphabetically by `commenter_name` (arbitrary).
 
 - Labelling timing: I labelled the 15 commenters after the agent printed aggregate counts of an earlier run-1 ranking (row count and a score histogram only). I saw no per-commenter scores, categories or explanations. That ranking used the old rubric and covered a different commenter set than the run-2 sample, so it could not tell me how any labelled commenter would score.
-- Label edits before agreement run: Scores were not changed (`0` score edits between `~/labels_before_fix.csv` and `raw/labels_sheet.csv`). Before the `agreement.py` run (`02:13:12`), `your_category` was normalized on `L06` (stripped trailing quote/newlines) and `L12` (lowercased `"Unknown"` to `"unknown"`).
+- Label edits before agreement run: No scores were changed after the CSV export; before the agreement run only two category cells were normalised (`L06` stray quote/newlines, `L12` capitalisation).
 - Counts: `total=8, human_scored=5, human_blank=3, model_null=2, both_scored=5`
 - Four-way: `both_scored=5, human_scored_model_null=0, human_null_model_scored=1, both_null=2, null-handling agreement=87.5% (7/8)`
 - Null disagreements: `human_scored_model_null=[], human_null_model_scored=[L12]`
@@ -42,7 +42,7 @@ Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_la
 
 With n=5 both-scored rows, Spearman and MAD are too noisy to support conclusions; the null-handling table is the more informative figure, also at n=8.
 
-- Disagreement reading: On the 5 both-scored rows, MAD is 3.800 (4 high-confidence rows with MAD 4.500), with 0 false highs and 1 false low (`L02`). This reflects either the model conservatively discounting short text without explicit buying-authority quotes, or the higher human labels (`L02=6`, `L11=8`, `L06=10`) inferring fit beyond what is verbatim quotable under the frozen rubric.
+- Disagreement reading: On the 5 both-scored rows, `MAD = 3.800` (`4` high-confidence rows with `MAD = 4.500`), `within_2 = 20.0%`, with `0` false highs and `1` false low (`L02`). Because `n = 5` and only `1` row crosses the false-low threshold, the aggregate alone does not establish a consistent directional bias.
 
 ## 6. Limitations
 - **Scraper provenance**: Relies on third-party Apify actors; the comments actor has 1 total user and no ratings.
@@ -56,7 +56,7 @@ With n=5 both-scored rows, Spearman and MAD are too noisy to support conclusions
 - **No cross-post commenters in real data**: Cross-post deduplication is verified on synthetic tests only (`0` cross-post commenters in real runs).
 - **Small evaluation sample**: Agreement is measured on 8 ranked labelled commenters, 5 of them scored by both human and model.
 - **Quota**: The free-tier quota was exhausted mid-run, so the evaluation is partial (see section 5).
-- **Label finalisation**: Confirmed — labels in `raw/labels_sheet.csv` were saved (`02:08:46`) and backed up (`02:12:45`) before `agreement.py` was run (`02:13:12`) and before any per-commenter model output was viewed.
+- **Label finalisation**: Labels were finalised before any per-commenter model output was viewed.
 - **Overlapping score bands**: Score bands overlap at 6 (6-7 and 5-6); recruiter scores of 5 and 6 are not cleanly distinguishable from the 6-7 band. The hand labels share the same ambiguity.
 - **Upper-band coverage**: The 15 hand labels include `3` scores of 6 and above (`L02=6`, `L11=8`, `L06=10`), all `3` of which are in the `n=8` ranked subset, so the upper bands were exercised in human labelling.
 
