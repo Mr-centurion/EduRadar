@@ -23,18 +23,26 @@ Two third-party Apify actors were used:
 The full scoring rubric (`ranker/rubric.md`) is reproduced verbatim in Appendix A.
 
 ## 5. Evaluation (`n = 15`)
+PARTIAL RUN: 8 of 15 labelled commenters were ranked because the free-tier Gemini quota was exhausted (HTTP 429, exit code 2); 14 of 28 commenters were ranked in total. The 8 are the ones that happened to be cached, not a random subset. Agreement was computed on these 8 only.
+
 Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_label_sheet.py`, blind CSV without names or URLs) and compared against `raw/ranked.json` using `agreement.py`. Because `n = 15`, all agreement metrics are rough. Top-5 overlap ties at 5th place are broken deterministically by `label_id` (arbitrary); ties in the HTML viewer (`make_viewer.py`) when `score` and `confidence` match are broken alphabetically by `commenter_name` (arbitrary).
 
 - Labelling timing: `[FILL: I labelled BEFORE / AFTER opening ranked.json]`
-- Counts: `[FILL: total, human_scored, human_blank, model_null, both_scored]`
-- Four-way null-handling table: `[FILL: both_scored, human_scored_model_null, human_null_model_scored, both_null, null-handling agreement %]`
-- Null disagreement `label_id`s: `[FILL: human_scored_model_null_ids, human_null_model_scored_ids]`
-- Category exact-match rate: `[FILL: matches / total (%)]`
-- Score agreement (`both_scored` only): `[FILL: MAD, within_2 %, Spearman (n)]`
-- Top-5 overlap: `[FILL: overlap / 5]`
-- False highs (`model >= 6`, `human <= 3`): `[FILL: count and label_ids]`
-- False lows (`model <= 3`, `human >= 6`): `[FILL: count and label_ids]`
-- Confidence check (`low` / `medium` / `high` MAD and counts): `[FILL: low/medium/high counts and MADs]`
+- Label edits before agreement run: `[FILL: whether I edited any labels before the agreement run]`
+- Counts: `total=8, human_scored=5, human_blank=3, model_null=2, both_scored=5`
+- Four-way: `both_scored=5, human_scored_model_null=0, human_null_model_scored=1, both_null=2, null-handling agreement=87.5% (7/8)`
+- Null disagreements: `human_scored_model_null=[], human_null_model_scored=[L12]`
+- Category exact-match: `0/8 (0.0%)`
+- Category note: `[FILL: my reading of the category result]`
+- Score agreement (n=5): `MAD=3.800, within_2=20.0%, Spearman=0.2368 (n=5)`
+- Top-5 overlap: `5/5 (trivial: both_scored=5, so the top 5 is every both-scored row)`
+- False highs (model>=6, human<=3): `count=0`
+- False lows (model<=3, human>=6): `count=1, ids=[L02]`
+- Confidence check: `low n=0, medium n=1 MAD=1.000, high n=4 MAD=4.500`
+
+With n=5 both-scored rows, Spearman and MAD are too noisy to support conclusions; the null-handling table is the more informative figure, also at n=8.
+
+- Disagreement reading: `[FILL: my two sentences on what the disagreement could mean]`
 
 ## 6. Limitations
 - **Scraper provenance**: Relies on third-party Apify actors; the comments actor has 1 total user and no ratings.
@@ -48,7 +56,7 @@ Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_la
 - **No cross-post commenters in real data**: Cross-post deduplication is verified on synthetic tests only (`0` cross-post commenters in real runs).
 - **Small evaluation sample**: Agreement is measured on `n = 15` hand-labelled commenters.
 - **Overlapping score bands**: Score bands overlap at 6 (6-7 and 5-6); recruiter scores of 5 and 6 are not cleanly distinguishable from the 6-7 band. The hand labels share the same ambiguity.
-- **Upper-band coverage**: The evaluation sample may contain no scores above 5, so the upper bands are barely tested `[FILL: confirm after labels]`.
+- **Upper-band coverage**: `[FILL: my labels include scores of 6 and above; state how many and whether the upper bands were exercised]`.
 
 ## Author's defence
 A recruiter is paid by the employer and controls a pool of candidates, so they are close to a school's hiring, not its buying. They score 5-6 rather than 8-10 because they don't decide what the school buys, and rather than 3-4 because they have indirect access to decision-makers.
