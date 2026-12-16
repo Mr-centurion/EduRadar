@@ -4,6 +4,11 @@ Offline-first pipeline for discovering, deduplicating, ranking, and exporting Li
 
 > **Status:** Live fetch path: NOT verified; the demo runs from cache.
 
+## Demo
+- Demo video (silent screen recording with on-screen captions): `[FILL: paste demo link here]`
+- Written script: [DEMO.md](DEMO.md)
+- The demo uses synthetic fixtures only; no real commenter data is shown.
+
 ## What it does
 1. **Fetch & clean posts** (`fetch_posts.py`, `clean.py`): Loads search results for a phrase (demo: `"K12 B2B Sales"`), re-sorts by `postedAt.timestamp` descending, deduplicates identical text (keeping the copy with the most comments), keeps posts with `>= 2` comments and one post per author, and applies manual post selection (`selected_posts.json`).
 2. **Fetch & attribute comments** (`fetch_comments.py`): Loads cached comment exports (`--comments-file`) and attributes each row to its source post via `postId` / `query.post` (never row order or comment ID alone).
@@ -13,12 +18,20 @@ Offline-first pipeline for discovering, deduplicating, ranking, and exporting Li
 
 ## Architecture
 ```mermaid
-flowchart LR
-    A["fetch_posts.py"] --> B["clean.py"]
-    B --> C["fetch_comments.py"]
-    C --> D["build_commenters.py"]
-    D --> E["ranker/rank.py + rubric.md"]
-    E --> F["export.py (CSV + JSON)"]
+flowchart TB
+    subgraph Pipeline["Pipeline stages"]
+        direction LR
+        A["fetch_posts.py"] --> B["clean.py"] --> C["fetch_comments.py"] --> D["build_commenters.py"] --> E["ranker/rank.py +<br/>rubric.md"] --> F["export.py<br/>(CSV + JSON)"]
+    end
+
+    RAW["raw/<br/>(gitignored, personal data)"] --> A
+    RAW --> C
+    APIFY["Apify actors<br/>(third-party, live path NOT verified)"] -. "live only" .-> A
+    APIFY -. "live only" .-> C
+
+    E <-->|"anonymised input / JSON result<br/>(live only)"| GEMINI["Gemini API<br/>(google-genai, live only)"]
+    E <-->|"read/write; cache hit = no call"| CACHE["rank_cache.json<br/>(SHA-256 key: input + rubric + template + model)"]
+    F --> OUT["out/<br/>(gitignored)"]
 ```
 
 ## Setup (fresh clone)
