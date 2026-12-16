@@ -28,14 +28,19 @@ Walk through the 6 stages in `README.md` / `cli.py`:
 ## 3. Run `cli.py` in Cache Mode on Synthetic Fixtures (1:30 – 2:30, 60s)
 Explain that in production/local cache mode the `README.md` command is:
 `python3 cli.py --from-cache raw --comments-file raw/raw_comments_2.json --out out`
-For the live demo, run the exact same CLI flags against a synthetic fixture directory in `/tmp/eduradar_demo` (so zero real data is touched):
+Say aloud before running:
+> "This is a synthetic commenter with a hand-seeded cache row, used to show the pipeline offline. It is not a real model result."
+
+For the live demo, run the exact same CLI flags against a synthetic fixture directory in `/tmp/eduradar_demo` (so zero real data is touched), importing `_cache_key` from `ranker/rank.py` so the seeded cache row matches what `cli.py` looks up:
 
 ```bash
 python3 - <<'EOF'
-import hashlib, json
+import json
 from pathlib import Path
-from ranker.prompt import build_prompt
-from ranker.rank import _prompt_template_hash
+from clean import clean_posts
+from fetch_comments import attribute_comments
+from build_commenters import build_commenters
+from ranker.rank import _cache_key, _resolve_texts
 
 cdir = Path("/tmp/eduradar_demo/cache")
 cdir.mkdir(parents=True, exist_ok=True)
@@ -54,21 +59,20 @@ comments = [{
     "createdAt": "2026-12-02",
     "actor": {"name": "Synth Commenter", "linkedinUrl": "https://in.linkedin.com/in/synth1", "position": "Education Advisor"},
 }]
-(cdir / "comments_demo.json").write_text(json.dumps(comments), encoding="utf-8")
+cfile = cdir / "comments_demo.json"
+cfile.write_text(json.dumps(comments), encoding="utf-8")
+selected = clean_posts(posts)
+attributed, _ = attribute_comments(comments, selected)
+commenters, _ = build_commenters(attributed, selected)
 rubric = Path("ranker/rubric.md").read_text(encoding="utf-8")
-prompt_text = build_prompt({
-    "id": "c001",
-    "headline": "Education Advisor",
-    "country_hint": "in",
-    "comment_texts": ["I advise 5 K12 schools on curriculum buying."],
-    "post_snippets": ["K12 B2B Sales discussion on school procurement."],
-}, rubric)
-key = hashlib.sha256(json.dumps({
-    "prompt": prompt_text,
-    "rubric": rubric,
-    "prompt_template": _prompt_template_hash(),
-    "model": "offline-cache",
-}, sort_keys=True).encode("utf-8")).hexdigest()
+c = commenters[0]
+comment_texts, post_snippets = _resolve_texts(c, built["comments"], selected)
+key = _cache_key({
+    "headline": c.get("headline"),
+    "country_hint": c.get("country_hint"),
+    "comment_texts": comment_texts,
+    "post_snippets": post_snippets,
+}, rubric, "offline-cache")
 (cdir / "rank_cache.json").write_text(json.dumps({
     key: {
         "score": 8,

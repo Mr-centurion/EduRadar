@@ -39,7 +39,7 @@ def run_pipeline(
     posts_file: str | None = None,
     selected_file: str | None = None,
     rubric_path: str = "ranker/rubric.md",
-    cache_path: str = "raw/rank_cache.json",
+    cache_path: str | None = None,
     out_dir: str = "out",
     stage: str | None = None,
     llm_client: Any = None,
@@ -49,6 +49,7 @@ def run_pipeline(
 ) -> dict:
     """Execute one stage or the full EduRadar pipeline; print counts only."""
     cache_dir = Path(from_cache)
+    resolved_cache_path = cache_path if cache_path is not None else str(cache_dir / "rank_cache.json")
     selected_path = Path(selected_file) if selected_file else (cache_dir / "selected_posts.json")
     stages_to_run = (stage,) if stage else STAGES
 
@@ -160,7 +161,7 @@ def run_pipeline(
             ordered_commenters,
             client,
             rubric_path=rubric_path,
-            cache_path=cache_path,
+            cache_path=resolved_cache_path,
             comments=built["comments"],
             posts=posts,
             live=live,
