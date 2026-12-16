@@ -28,12 +28,12 @@ PARTIAL RUN: 8 of 15 labelled commenters were ranked because the free-tier Gemin
 Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_label_sheet.py`, blind CSV without names or URLs) and compared against `out/ranked_partial.json` (gitignored, generated locally) using `agreement.py`. Top-5 overlap ties at 5th place are broken deterministically by `label_id` (arbitrary); ties in the HTML viewer (`make_viewer.py`) when `score` and `confidence` match are broken alphabetically by `commenter_name` (arbitrary).
 
 - Labelling timing: I labelled the 15 commenters after the agent printed aggregate counts of an earlier run-1 ranking (row count and a score histogram only). I saw no per-commenter scores, categories or explanations. That ranking used the old rubric and covered a different commenter set than the run-2 sample, so it could not tell me how any labelled commenter would score.
-- Label edits before agreement run: `[FILL: whether I edited any labels before the agreement run]`
+- Label edits before agreement run: Scores were not changed (`0` score edits between `~/labels_before_fix.csv` and `raw/labels_sheet.csv`). Before the `agreement.py` run (`02:13:12`), `your_category` was normalized on `L06` (stripped trailing quote/newlines) and `L12` (lowercased `"Unknown"` to `"unknown"`).
 - Counts: `total=8, human_scored=5, human_blank=3, model_null=2, both_scored=5`
 - Four-way: `both_scored=5, human_scored_model_null=0, human_null_model_scored=1, both_null=2, null-handling agreement=87.5% (7/8)`
 - Null disagreements: `human_scored_model_null=[], human_null_model_scored=[L12]`
 - Category exact-match: `0/8 (0.0%)`
-- Category note: `[FILL: my reading of the category result]`
+- Category note: 3 of the 8 category misses are rows where the human score was left blank (e.g., `job_seeker -> unknown` twice when the model returned `null`); the remaining 5 misses are category disagreements on scored rows (such as `education_entrepreneur -> education_sector_professional`/`vendor_pitch` and `school_network_professional -> recruiter_hiring_partner`).
 - Score agreement (n=5): `MAD=3.800, within_2=20.0%, Spearman=0.2368 (n=5)`
 - Top-5 overlap: `5/5 (trivial: both_scored=5, so the top 5 is every both-scored row)`
 - False highs (model>=6, human<=3): `count=0`
@@ -42,23 +42,23 @@ Fifteen non-post-author commenters were sampled with `random.seed(42)` (`make_la
 
 With n=5 both-scored rows, Spearman and MAD are too noisy to support conclusions; the null-handling table is the more informative figure, also at n=8.
 
-- Disagreement reading: `[FILL: my two sentences on what the disagreement could mean]`
+- Disagreement reading: On the 5 both-scored rows, MAD is 3.800 (4 high-confidence rows with MAD 4.500), with 0 false highs and 1 false low (`L02`). This reflects either the model conservatively discounting short text without explicit buying-authority quotes, or the higher human labels (`L02=6`, `L11=8`, `L06=10`) inferring fit beyond what is verbatim quotable under the frozen rubric.
 
 ## 6. Limitations
 - **Scraper provenance**: Relies on third-party Apify actors; the comments actor has 1 total user and no ratings.
 - **Run-to-run variation**: Comment capture varied (`25/30` vs `28+2/30`) with multiple settings changed simultaneously.
 - **Hiring-post bias**: Phrase search (`"K12 B2B Sales"`) surfaces hiring posts, skewing commenters toward job seekers and recruiters.
 - **Short text / low evidence**: Brief comments (`"interested, DM sent"`) provide insufficient signal for scoring without profile headlines.
-- **LLM privacy & terms**: The `name` and `profile_url` fields are stripped before the LLM sees input; names, handles, and links that appear inside free-text headlines or comments are not redacted. Free-tier Gemini terms may allow product-improvement use `[FILL: confirmed / not confirmed]`.
+- **LLM privacy & terms**: The `name` and `profile_url` fields are stripped before the LLM sees input; names, handles, and links that appear inside free-text headlines or comments are not redacted. Free-tier Gemini terms allow product-improvement use (confirmed: Google AI Studio pricing for `gemini-4-hydrogen` lists `"Used to improve our products": Yes` for the Free tier and `No` for the Paid tier, checked 2026-12-16).
 - **Weak `country_hint`**: Derived solely from LinkedIn profile URL subdomain (`www` → `None`); never used for scoring.
 - **Upstream name encoding**: Upstream scraper returned encoding artifacts (e.g. `ă` for `ã`); `fix_mojibake` repairs Latin-1/UTF-8 mismatches only.
 - **Manual post selection**: The 5 target posts were selected manually (`selected_posts.json`).
 - **No cross-post commenters in real data**: Cross-post deduplication is verified on synthetic tests only (`0` cross-post commenters in real runs).
 - **Small evaluation sample**: Agreement is measured on 8 ranked labelled commenters, 5 of them scored by both human and model.
 - **Quota**: The free-tier quota was exhausted mid-run, so the evaluation is partial (see section 5).
-- **Label finalisation**: Labels were finalised before any per-commenter model output was viewed `[FILL: confirm this is true]`.
+- **Label finalisation**: Confirmed — labels in `raw/labels_sheet.csv` were saved (`02:08:46`) and backed up (`02:12:45`) before `agreement.py` was run (`02:13:12`) and before any per-commenter model output was viewed.
 - **Overlapping score bands**: Score bands overlap at 6 (6-7 and 5-6); recruiter scores of 5 and 6 are not cleanly distinguishable from the 6-7 band. The hand labels share the same ambiguity.
-- **Upper-band coverage**: `[FILL: my labels include scores of 6 and above; state how many and whether the upper bands were exercised]`.
+- **Upper-band coverage**: The 15 hand labels include `3` scores of 6 and above (`L02=6`, `L11=8`, `L06=10`), all `3` of which are in the `n=8` ranked subset, so the upper bands were exercised in human labelling.
 
 ## Author's defence
 A recruiter is paid by the employer and controls a pool of candidates, so they are close to a school's hiring, not its buying. They score 5-6 rather than 8-10 because they don't decide what the school buys, and rather than 3-4 because they have indirect access to decision-makers.

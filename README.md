@@ -102,6 +102,6 @@ See [NOTE.md](NOTE.md) for full technical details and evaluation.
 
 ## Responsible use
 - **Third-party scrapers**:
-  - Posts actor (`harvestapi/linkedin-post-search`): `[FILL: exact no-login/cookies claim from actor page]`
-  - Comments actor (`jobscrawler/linkedin-post-comments`): `[FILL: exact no-login/cookies claim from actor page]`. Note: the actor page shows **1 total user and no ratings** (unproven provider; verify manually).
+  - Posts actor (`harvestapi/linkedin-post-search`): `"Search LinkedIn Posts with advanced filters by target profiles or companies. No cookies or account required."` (Apify page, checked 2026-12-16)
+  - Comments actor (`jobscrawler/linkedin-post-comments`): `"No cookies or account required : Access comments data without sharing cookies or risking account restrictions"` (Apify page, checked 2026-12-16). Note: the actor page shows **1 total user and no ratings** (unproven provider; verify manually).
 - **Compliant production path**: Replace third-party scrapers with official LinkedIn APIs / partner access, licensed B2B data providers, or user-consented/user-supplied post URLs and exports.
