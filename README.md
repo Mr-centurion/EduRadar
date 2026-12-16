@@ -6,7 +6,7 @@ Offline-first pipeline for discovering, deduplicating, ranking, and exporting Li
 
 ## Demo
 - Demo video (silent screen recording): https://youtu.be/pFxaC4926M8
-- Written script: [DEMO.md](DEMO.md)
+- Written script: [DEMO.md](DEMO.md)(incase you wanna see what I would speak)
 - The demo uses synthetic fixtures only; no real commenter data is shown.
 
 ## What it does
