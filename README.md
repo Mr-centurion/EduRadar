@@ -9,6 +9,15 @@ Offline-first pipeline for discovering, deduplicating, ranking, and exporting Li
 - Written script: [DEMO.md](DEMO.md)(incase you wanna see what I would speak)
 - The demo uses synthetic fixtures only; no real commenter data is shown.
 
+## Hosted demo
+- URL: `[FILL: hosted demo URL]`
+- Run locally (uses synthetic data in `tests/fixtures/ranked_sample.json` only; no live fetch, no uploads, no secrets):
+  ```bash
+  pip install -r requirements-demo.txt
+  streamlit run app.py
+  ```
+- Shows header counts, filterable ranked commenter table, `"insufficient evidence"` unscored rows, `"Excluded from ranking"` table, and CSV/JSON downloads of shown rows.
+
 ## What it does
 1. **Fetch & clean posts** (`fetch_posts.py`, `clean.py`): Loads search results for a phrase (demo: `"K12 B2B Sales"`), re-sorts by `postedAt.timestamp` descending, deduplicates identical text (keeping the copy with the most comments), keeps posts with `>= 2` comments and one post per author, and applies manual post selection (`selected_posts.json`).
 2. **Fetch & attribute comments** (`fetch_comments.py`): Loads cached comment exports (`--comments-file`) and attributes each row to its source post via `postId` / `query.post` (never row order or comment ID alone).
