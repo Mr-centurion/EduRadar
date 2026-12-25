@@ -10,7 +10,7 @@ Offline-first pipeline for discovering, deduplicating, ranking, and exporting Li
 - The demo uses synthetic fixtures only; no real commenter data is shown.
 
 ## Hosted demo
-- URL: `[FILL: hosted demo URL]`
+- URL: https://eduradar-9vksa2ax5tqvd3pzq4jjkv.streamlit.app/
 - Run locally (uses synthetic data in `tests/fixtures/ranked_sample.json` only; no live fetch, no uploads, no secrets):
   ```bash
   pip install -r requirements-demo.txt
